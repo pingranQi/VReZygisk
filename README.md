@@ -24,14 +24,14 @@ The Zygisk Next developers are famous and trusted in the Android community, howe
 
 | Tool | Description |
 |---|---|
-| `Android NDK` | Native Development Kit for Android |
+| `Android NDK r30 LTS` | Native Development Kit for Android (`30.0.16248370`) |
 
 ### C Dependencies
 
 | Dependency | Description |
 |---|---|
-| `PLTI` | Simple PLT Hook for Android |
-| `CSOLoader` | SOTA Linux custom linker |
+| `PLTI` | Simple PLT Hook for Android (pinned to upstream commit `ba339e98`) |
+| `CSOLoader` | SOTA Linux custom linker (pinned to upstream commit `0d29278c`) |
 
 ## Installation
 
