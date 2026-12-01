@@ -51,6 +51,20 @@ Zygisk Next 的最新版本不是开源的，其代码完全由其开发者保�
 
 重启后，在 Root 管理器的模块页面检查状态。应显示 Monitor 和 ReZygisk 64-bit 正常运行；不会启动 32 位 Zygote、app_process32 或 Tango translator 注入。
 
+## KernelSU Late load
+
+针对 KernelSU LKM 在系统启动后才注入的场景，安装器会注册 `/data/adb/late-load.d/rezygisk.sh`。该入口复用正常的 monitor 启动脚本，因为此时 `post-fs-data` 阶段可能早已执行完毕。
+
+Monitor 启动后先接管 init，再扫描 init 的直接子进程，找到 PID 最小的 ARM64 `app_process64` 并仅重启一次。init 随后重新拉起 Zygote，现有 fork/exec 注入路径即可捕获新的 Zygote。**Late load 激活会导致一次 Zygote / system_server 重启**。正常开机时 monitor 早于 Zygote 启动，因此扫描不到目标，不改变正常启动流程。
+
+此入口仅安装到 KernelSU。APatch 和 Magisk 不会安装 KernelSU 专用的 late-load 阶段脚本。
+
+## Zygisk 模块列表与日志策略
+
+Root 管理器的模块描述会显示 64 位 daemon 上报的 Zygisk 模块 ID，并与 Monitor / 注入状态一起动态更新。
+
+Native 日志采用 Debug / Release 分级：Debug 保留详细 logcat 诊断；Release 编译时移除全部 native 日志级别。运行状态通过模块卡片和 `/data/adb/rezygisk/state.json` 查看。
+
 ## 支持
 
 - Discord：[PerformanC](https://discord.gg/uPveNfTuCJ)
