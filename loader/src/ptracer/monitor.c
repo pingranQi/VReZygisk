@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <dirent.h>
 #include <string.h>
 #include <time.h>
 #include <errno.h>
@@ -517,6 +518,83 @@ static bool ensure_daemon_created(bool is_64bit) {
     }                                                                     \
   }
 
+/* Read PPid from /proc/<pid>/stat. The command name is parenthesized and
+ * may itself contain spaces or ')', so parse after the final ')'. */
+static pid_t monitor_parent_pid(pid_t pid) {
+  char path[64];
+  snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+
+  FILE *fp = fopen(path, "r");
+  if (fp == NULL) return 0;
+
+  char line[4096];
+  if (fgets(line, sizeof(line), fp) == NULL) {
+    fclose(fp);
+    return 0;
+  }
+  fclose(fp);
+
+  char *right_paren = strrchr(line, ')');
+  if (right_paren == NULL) return 0;
+
+  char state = 0;
+  int parent = 0;
+  if (sscanf(right_paren + 1, " %c %d", &state, &parent) != 2) return 0;
+  return (pid_t)parent;
+}
+
+/*
+ * A monitor started after KernelSU LKM late-load cannot observe the original
+ * zygote fork: init and app_process64 already exist before PTRACE_O_TRACEFORK
+ * is installed. Once init is seized, respawn only the oldest ARM64 app_process
+ * that is a direct init child. Normal boot finds none, while late-load gets a
+ * fresh init-managed zygote whose fork is then handled by the regular path.
+ */
+static void respawn_stale_zygote(void) {
+  DIR *proc = opendir("/proc");
+  if (proc == NULL) {
+    PLOGE("opendir /proc for late-load scan");
+    return;
+  }
+
+  pid_t stale_zygote = 0;
+  struct dirent *entry;
+  while ((entry = readdir(proc)) != NULL) {
+    if (entry->d_name[0] < '0' || entry->d_name[0] > '9') continue;
+
+    char *end = NULL;
+    long value = strtol(entry->d_name, &end, 10);
+    if (end == entry->d_name || *end != '\0' || value <= 1 || value > INT_MAX) continue;
+
+    pid_t pid = (pid_t)value;
+    if (monitor_parent_pid(pid) != 1) continue;
+
+    char program[PATH_MAX];
+    if (get_program(pid, program, sizeof(program)) == -1) continue;
+    if (strcmp(program, APP_PROCESS_64) != 0) continue;
+    if (!is_arm64_process(pid)) continue;
+
+    if (stale_zygote == 0 || pid < stale_zygote) stale_zygote = pid;
+  }
+
+  closedir(proc);
+  if (stale_zygote == 0) return;
+
+  /* Revalidate immediately before signaling to reduce PID-reuse risk. */
+  char program[PATH_MAX];
+  if (monitor_parent_pid(stale_zygote) != 1 ||
+      get_program(stale_zygote, program, sizeof(program)) == -1 ||
+      strcmp(program, APP_PROCESS_64) != 0 ||
+      !is_arm64_process(stale_zygote)) {
+    LOGW("late-load zygote candidate %d changed during scan; not restarting", stale_zygote);
+    return;
+  }
+
+  LOGW("late-load: restarting existing ARM64 zygote pid %d so init can create an injectable instance", stale_zygote);
+  if (kill(stale_zygote, SIGKILL) == -1) PLOGE("kill stale zygote %d", stale_zygote);
+}
+
+
 int sigchld_signal_fd;
 struct signalfd_siginfo sigchld_fdsi;
 int sigchld_status;
@@ -777,27 +855,61 @@ void sigchld_listener_stop() {
 static char pre_section[1024];
 static char post_section[1024];
 
+static void append_text(char *dst, size_t cap, const char *src) {
+  size_t used = strlen(dst);
+  if (used >= cap - 1) return;
+
+  while (*src != '\0' && used < cap - 1) {
+    unsigned char c = (unsigned char)*src++;
+    dst[used++] = (c < 0x20 || c == 0x7f) ? ' ' : (char)c;
+  }
+  dst[used] = '\0';
+}
+
+/* Module IDs are received from the daemon and shown on the root-manager card. */
+static void build_module_text(char *dst, size_t cap) {
+  dst[0] = '\0';
+  if (environment_information64.modules == NULL || environment_information64.modules_len == 0) return;
+
+  append_text(dst, cap, "Modules: ");
+  bool first = true;
+  for (uint32_t i = 0; i < environment_information64.modules_len; i++) {
+    const char *name = environment_information64.modules[i];
+    if (name == NULL || name[0] == '\0') continue;
+
+    if (!first) append_text(dst, cap, ", ");
+    append_text(dst, cap, name);
+    first = false;
+  }
+
+  if (first) dst[0] = '\0';
+  else append_text(dst, cap, " · ");
+}
+
 #define WRITE_STATUS_ABI(suffix)                                                     \
   if (status ## suffix.supported) {                                                  \
-    strcat(status_text, ", ReZygisk " # suffix "-bit: ");                            \
+    append_text(status_text, sizeof(status_text), ", ReZygisk " # suffix "-bit: ");                            \
                                                                                      \
-    if (tracing_state != TRACING) strcat(status_text, "❌");                         \
+    if (tracing_state != TRACING) append_text(status_text, sizeof(status_text), "❌");                         \
     else if (status ## suffix.zygote_injected && status ## suffix.daemon_running)    \
-      strcat(status_text, "✅");                                                     \
-    else strcat(status_text, "⚠️");                                                  \
+      append_text(status_text, sizeof(status_text), "✅");                                                     \
+    else append_text(status_text, sizeof(status_text), "⚠️");                                                  \
                                                                                      \
     if (!status ## suffix.daemon_running) {                                          \
       if (status ## suffix.daemon_error_info) {                                      \
-        strcat(status_text, "(ReZygiskd: ");                                         \
-        strcat(status_text, status ## suffix.daemon_error_info);                     \
-        strcat(status_text, ")");                                                    \
+        append_text(status_text, sizeof(status_text), "(ReZygiskd: ");                                         \
+        append_text(status_text, sizeof(status_text), status ## suffix.daemon_error_info);                     \
+        append_text(status_text, sizeof(status_text), ")");                                                    \
       } else {                                                                       \
-        strcat(status_text, "(ReZygiskd: not running)");                             \
+        append_text(status_text, sizeof(status_text), "(ReZygiskd: not running)");                             \
       }                                                                              \
     }                                                                                \
   }
 
 static bool update_status(const char *message) {
+  char module_text[1024];
+  build_module_text(module_text, sizeof(module_text));
+
   FILE *prop = fopen("/data/adb/modules/rezygisk/module.prop", "w");
   if (prop == NULL) {
     PLOGE("failed to open prop");
@@ -806,7 +918,7 @@ static bool update_status(const char *message) {
   }
 
   if (message) {
-    fprintf(prop, "%s[%s] %s", pre_section, message, post_section);
+    fprintf(prop, "%s[%s] %s%s", pre_section, message, module_text, post_section);
     fclose(prop);
 
     return true;
@@ -815,18 +927,18 @@ static bool update_status(const char *message) {
   char status_text[256] = "Monitor: ";
   switch (tracing_state) {
     case TRACING: {
-      strcat(status_text, "✅");
+      append_text(status_text, sizeof(status_text), "✅");
 
       break;
     }
     case STOPPING: [[fallthrough]];
     case STOPPED: {
-      strcat(status_text, "⛔");
+      append_text(status_text, sizeof(status_text), "⛔");
 
       break;
     }
     case EXITING: {
-      strcat(status_text, "❌");
+      append_text(status_text, sizeof(status_text), "❌");
 
       break;
     }
@@ -835,7 +947,7 @@ static bool update_status(const char *message) {
   WRITE_STATUS_ABI(64)
   WRITE_STATUS_ABI(32)
 
-  fprintf(prop, "%s[%s] %s", pre_section, status_text, post_section);
+  fprintf(prop, "%s[%s] %s%s", pre_section, status_text, module_text, post_section);
   fclose(prop);
 
   if (environment_information64.root_impl || environment_information32.root_impl) {
@@ -935,15 +1047,15 @@ static bool prepare_environment() {
   char line[1024];
   while (fgets(line, sizeof(line), orig_prop) != NULL) {
     if (strncmp(line, "description=", strlen("description=")) == 0) {
-      strcat(pre_section, "description=");
-      strcat(post_section, line + strlen("description="));
+      append_text(pre_section, sizeof(pre_section), "description=");
+      append_text(post_section, sizeof(post_section), line + strlen("description="));
       after_description = true;
 
       continue;
     }
 
-    if (after_description) strcat(post_section, line);
-    else strcat(pre_section, line);
+    if (after_description) append_text(post_section, sizeof(post_section), line);
+    else append_text(pre_section, sizeof(pre_section), line);
   }
 
   fclose(orig_prop);
@@ -957,6 +1069,10 @@ void init_monitor() {
   if (!prepare_environment()) exit(1);
 
   if (!claim_init_tracer()) exit(1);
+
+  /* On normal boot this is a no-op. In KernelSU late-load it refreshes the
+   * pre-existing zygote after init tracing is active. */
+  respawn_stale_zygote();
 
   monitor_events_init();
 
