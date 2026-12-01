@@ -6,7 +6,7 @@
 set -eu
 
 MODDIR=/data/adb/modules/rezygisk
-if [ ! -x "$MODDIR/post-fs-data.sh" ]; then
+if [ ! -f "$MODDIR/post-fs-data.sh" ]; then
   log -p e -t "rezygisk" "late-load: module bootstrap is missing: $MODDIR/post-fs-data.sh"
   exit 1
 fi
