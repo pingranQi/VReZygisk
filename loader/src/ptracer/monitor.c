@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 #include <errno.h>
+#include <fcntl.h>
 
 #include <unistd.h>
 #include <sys/epoll.h>
@@ -24,6 +25,47 @@
 #define STOPPED_WITH(sig, event) (WIFSTOPPED(sigchld_status) && (sigchld_status >> 8 == ((sig) | ((event) << 8))))
 
 static bool update_status(const char *message);
+
+/*
+ * Write status files through a sibling temporary file. A direct fopen("w")
+ * truncates module.prop before the new description is complete; a monitor
+ * restart or power loss at that point leaves the root manager showing
+ * "Unknown" and discards the previous status.
+ */
+static FILE *open_status_file(const char *path, char *tmp, size_t tmp_size) {
+  int n = snprintf(tmp, tmp_size, "%s.tmp", path);
+  if (n < 0 || (size_t)n >= tmp_size) {
+    errno = ENAMETOOLONG;
+    return NULL;
+  }
+
+  int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  if (fd == -1) return NULL;
+
+  FILE *file = fdopen(fd, "w");
+  if (file == NULL) {
+    int saved_errno = errno;
+    close(fd);
+    unlink(tmp);
+    errno = saved_errno;
+    return NULL;
+  }
+  return file;
+}
+
+static bool commit_status_file(FILE *file, const char *tmp, const char *path) {
+  bool ok = fflush(file) == 0;
+  if (ok && fsync(fileno(file)) == -1) ok = false;
+  if (fclose(file) == EOF) ok = false;
+  if (ok && rename(tmp, path) == -1) ok = false;
+  if (!ok) {
+    int saved_errno = errno;
+    unlink(tmp);
+    errno = saved_errno;
+    PLOGE("failed to commit status file");
+  }
+  return ok;
+}
 
 const char *monitor_stop_reason = NULL;
 
@@ -912,7 +954,8 @@ static bool update_status(const char *message) {
   char module_text[1024];
   build_module_text(module_text, sizeof(module_text));
 
-  FILE *prop = fopen("/data/adb/modules/rezygisk/module.prop", "w");
+  char prop_tmp[PATH_MAX];
+  FILE *prop = open_status_file("/data/adb/modules/rezygisk/module.prop", prop_tmp, sizeof(prop_tmp));
   if (prop == NULL) {
     PLOGE("failed to open prop");
 
@@ -921,9 +964,7 @@ static bool update_status(const char *message) {
 
   if (message) {
     fprintf(prop, "%s[%s] %s%s", pre_section, message, module_text, post_section);
-    fclose(prop);
-
-    return true;
+    return commit_status_file(prop, prop_tmp, "/data/adb/modules/rezygisk/module.prop");
   }
 
   char status_text[256] = "Monitor: ";
@@ -950,10 +991,11 @@ static bool update_status(const char *message) {
   WRITE_STATUS_ABI(32)
 
   fprintf(prop, "%s[%s] %s%s", pre_section, status_text, module_text, post_section);
-  fclose(prop);
+  if (!commit_status_file(prop, prop_tmp, "/data/adb/modules/rezygisk/module.prop")) return false;
 
   if (environment_information64.root_impl || environment_information32.root_impl) {
-    FILE *json = fopen("/data/adb/rezygisk/state.json", "w");
+    char json_tmp[PATH_MAX];
+    FILE *json = open_status_file("/data/adb/rezygisk/state.json", json_tmp, sizeof(json_tmp));
     if (json == NULL) {
       PLOGE("failed to open state.json");
 
@@ -1024,7 +1066,7 @@ static bool update_status(const char *message) {
 
     fprintf(json, "}\n");
 
-    fclose(json);
+    if (!commit_status_file(json, json_tmp, "/data/adb/rezygisk/state.json")) return false;
   } else {
     if (remove("/data/adb/rezygisk/state.json") == -1) {
       PLOGE("failed to remove state.json");
