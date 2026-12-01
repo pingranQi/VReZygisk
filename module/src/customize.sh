@@ -64,9 +64,20 @@ extract "$ZIPFILE" 'verify.sh' "$TMPDIR/.vunzip"
 extract "$ZIPFILE" 'sepolicy.rule' "$TMPDIR"
 extract "$ZIPFILE" 'module.prop' "$MODPATH"
 extract "$ZIPFILE" 'post-fs-data.sh' "$MODPATH"
+extract "$ZIPFILE" 'late-load.sh' "$TMPDIR"
 extract "$ZIPFILE" 'service.sh' "$MODPATH"
 extract "$ZIPFILE" 'uninstall.sh' "$MODPATH"
 extract "$ZIPFILE" 'rezygisk.sh' "/data/adb/service.d/"
+
+if [ "$KSU" ]; then
+  # KernelSU LKM late-load runs after post-fs-data has already passed.
+  mkdir -p /data/adb/late-load.d
+  mv "$TMPDIR/late-load.sh" /data/adb/late-load.d/rezygisk.sh
+  chmod 0755 /data/adb/late-load.d/rezygisk.sh
+else
+  # APatch and Magisk do not implement KernelSU's late-load.d stage.
+  rm -f /data/adb/late-load.d/rezygisk.sh
+fi
 
 if [ "$KSU" ]; then
   ui_print "- Checking SELinux patches"
