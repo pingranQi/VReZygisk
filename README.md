@@ -4,7 +4,7 @@
 
 ReZygisk is a fork of Zygisk Next, a standalone implementation of Zygisk, providing Zygisk API support for KernelSU, APatch and Magisk.
 
-This repository build is intentionally **ARM64-only**. It builds and injects only `arm64-v8a`; 32-bit ARM, x86 and x86_64 support has been removed. The WebUI has also been removed; module management is performed through the root manager.
+This repository build is intentionally **ARM64-only**. It builds and injects only `arm64-v8a`; 32-bit ARM, x86 and x86_64 support has been removed. The monitor only selects `/system/bin/app_process64`; `app_process32` and the 32-bit Tango translator injection path are disabled. The WebUI has also been removed; module management is performed through the root manager.
 
 The codebase has been rewritten to C entirely, bringing not only a much cleaner codebase that is easier to follow, but also lighter and faster binaries. Custom linkers have also been introduced to future-proof ReZygisk.
 
@@ -51,7 +51,7 @@ Flash the ZIP using KernelSU, APatch or Magisk. Check the installation log for e
 
 ### 3. Verify the installation
 
-After rebooting, check the module description in the root manager. The monitor and ReZygisk 64-bit status should be reported as running. No 32-bit injection process is installed or started.
+After rebooting, check the module description in the root manager. The monitor and ReZygisk 64-bit status should be reported as running. No 32-bit Zygote, app_process32, or Tango translator injection is started.
 
 ## Support
 

@@ -496,60 +496,25 @@ static bool ensure_daemon_created(bool is_64bit) {
     continue;                                                     \
   }
 
-#define APP_PROCESS "/system/bin/app_process"
-#define APP_PROCESS_64 APP_PROCESS "64"
-#define APP_PROCESS_32 APP_PROCESS "32"
+#define APP_PROCESS_64 "/system/bin/app_process64"
 
-#define PRE_INJECT(abi, is_64)                                        \
-  if (strcmp(program, APP_PROCESS_ ## abi) == 0) {                    \
-    tracer = "./bin/zygisk-ptrace" # abi;                             \
-    is_tango = false;                                                 \
-                                                                      \
-    if (should_stop_inject ## abi()) {                                \
-      LOGW("Zygote" # abi " restart too much times, stop injecting"); \
-                                                                      \
-      tracing_state = STOPPING;                                       \
-      monitor_stop_reason = "Zygote crashed";                         \
-      ptrace(PTRACE_INTERRUPT, 1, 0, 0);                              \
-                                                                      \
-      break;                                                          \
-    }                                                                 \
-                                                                      \
-    if (!ensure_daemon_created(is_64)) {                              \
-      LOGW("ReZygiskd " #abi "-bit not running, stop injecting");     \
-                                                                      \
-      tracing_state = STOPPING;                                       \
-      monitor_stop_reason = "ReZygiskd not running";                  \
-      ptrace(PTRACE_INTERRUPT, 1, 0, 0);                              \
-                                                                      \
-      break;                                                          \
-    }                                                                 \
-  }
-
-#define PRE_INJECT_TANGO                                           \
-  if (strcmp(program, "/system_ext/bin/tango_translator") == 0) {  \
-    tracer = "./bin/zygisk-ptrace32";                              \
-    is_tango = true;                                               \
-                                                                   \
-    if (should_stop_inject32()) {                                  \
-      LOGW("Tango restart too many times, stop injecting");        \
-                                                                   \
-      tracing_state = STOPPING;                                    \
-      monitor_stop_reason = "Zygote crashed";                      \
-      ptrace(PTRACE_INTERRUPT, 1, 0, 0);                           \
-                                                                   \
-      break;                                                       \
-    }                                                              \
-                                                                   \
-    if (!ensure_daemon_created(false)) {                           \
-      LOGW("ReZygiskd 32-bit not running, stop injecting");        \
-                                                                   \
-      tracing_state = STOPPING;                                    \
-      monitor_stop_reason = "ReZygiskd not running";               \
-      ptrace(PTRACE_INTERRUPT, 1, 0, 0);                           \
-                                                                   \
-      break;                                                       \
-    }                                                              \
+#define PRE_INJECT_64                                                   \
+  if (strcmp(program, APP_PROCESS_64) == 0) {                            \
+    tracer = "./bin/zygisk-ptrace64";                                    \
+    if (should_stop_inject64()) {                                        \
+      LOGW("64-bit Zygote restarted too many times, stop injecting");    \
+      tracing_state = STOPPING;                                          \
+      monitor_stop_reason = "64-bit Zygote crashed";                     \
+      ptrace(PTRACE_INTERRUPT, 1, 0, 0);                                 \
+      break;                                                             \
+    }                                                                     \
+    if (!ensure_daemon_created(true)) {                                  \
+      LOGW("ReZygiskd 64-bit not running, stop injecting");              \
+      tracing_state = STOPPING;                                          \
+      monitor_stop_reason = "ReZygiskd not running";                     \
+      ptrace(PTRACE_INTERRUPT, 1, 0, 0);                                 \
+      break;                                                             \
+    }                                                                     \
   }
 
 int sigchld_signal_fd;
@@ -720,7 +685,6 @@ void sigchld_listener_callback() {
           LOGV("%d program %s", pid, program);
 
           const char *tracer = NULL;
-          bool is_tango = false;
 
           do {
             if (tracing_state != TRACING) {
@@ -729,12 +693,10 @@ void sigchld_listener_callback() {
               break;
             }
 
-            PRE_INJECT(64, true)
-            PRE_INJECT(32, false)
-            PRE_INJECT_TANGO
+            PRE_INJECT_64
 
             if (tracer != NULL) {
-              LOGD("Stopping %d (program: %s, tracer: %s, tango: %s)", pid, program, tracer, is_tango ? "yes" : "no");
+              LOGD("Stopping %d (program: %s, tracer: %s)", pid, program, tracer);
 
               kill(pid, SIGSTOP);
               ptrace(PTRACE_CONT, pid, 0, 0);
@@ -757,21 +719,13 @@ void sigchld_listener_callback() {
                   char pid_str[32];
                   sprintf(pid_str, "%d", pid);
 
-                  LOGI("exec tracer command: %s trace %s --restart%s", tracer, pid_str, is_tango ? " --tango" : "");
+                  LOGI("exec tracer command: %s trace %s", tracer, pid_str);
 
                   /* INFO: Only restart companions if it's not the first time */
-                  if ((strcmp(program, APP_PROCESS_64) == 0 && count_zygote64 > 1) || ((strcmp(program, APP_PROCESS_32) == 0 || is_tango) && count_zygote32 > 1)) {
-                    if (is_tango) {
-                      execl(tracer, basename(tracer), "trace", pid_str, "--restart", "--tango", NULL);
-                    } else {
-                      execl(tracer, basename(tracer), "trace", pid_str, "--restart", NULL);
-                    }
+                  if (strcmp(program, APP_PROCESS_64) == 0 && count_zygote64 > 1) {
+                    execl(tracer, basename(tracer), "trace", pid_str, "--restart", NULL);
                   } else {
-                    if (is_tango) {
-                      execl(tracer, basename(tracer), "trace", pid_str, "--tango", NULL);
-                    } else {
-                      execl(tracer, basename(tracer), "trace", pid_str, NULL);
-                    }
+                    execl(tracer, basename(tracer), "trace", pid_str, NULL);
                   }
 
                   PLOGE("exec");
