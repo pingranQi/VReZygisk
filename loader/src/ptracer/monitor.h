@@ -2,9 +2,11 @@
 #define MONITOR_H
 
 #include <stdbool.h>
+#include <sys/types.h>
 
 void init_monitor();
 
+bool is_arm64_process(pid_t pid);
 bool trace_zygote(int pid);
 
 enum rezygiskd_command {

@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 
 #include "daemon.h"
 #include "monitor.h"
@@ -21,7 +22,12 @@ int main(int argc, char **argv) {
       if (do_restart) rezygiskd_zygote_restart();
 
       long pid = strtol(argv[2], 0, 0);
-      if (!trace_zygote(pid)) {
+      if (pid <= 0 || pid > INT_MAX || !is_arm64_process((pid_t)pid)) {
+        fprintf(stderr, "[ReZygisk] Refusing non-ARM64 target PID: %s\\n", argv[2]);
+        return 2;
+      }
+
+      if (!trace_zygote((int)pid)) {
         kill(pid, SIGKILL);
         return 1;
       }

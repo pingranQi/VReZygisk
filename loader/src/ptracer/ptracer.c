@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <inttypes.h>
 #include <string.h>
+#include <fcntl.h>
 
 #include <link.h>
 #include <signal.h>
@@ -17,6 +18,32 @@
 #include "utils.h"
 
 #include "remote_csoloader.h"
+
+bool is_arm64_process(pid_t pid) {
+  char exe_path[64];
+  snprintf(exe_path, sizeof(exe_path), "/proc/%d/exe", pid);
+
+  int fd = open(exe_path, O_RDONLY | O_CLOEXEC);
+  if (fd == -1) {
+    PLOGE("open target executable %s", exe_path);
+    return false;
+  }
+
+  Elf64_Ehdr ehdr;
+  ssize_t nread = pread(fd, &ehdr, sizeof(ehdr), 0);
+  close(fd);
+
+  if (nread != (ssize_t)sizeof(ehdr) ||
+      memcmp(ehdr.e_ident, ELFMAG, SELFMAG) != 0 ||
+      ehdr.e_ident[EI_CLASS] != ELFCLASS64 ||
+      ehdr.e_ident[EI_DATA] != ELFDATA2LSB ||
+      ehdr.e_machine != EM_AARCH64) {
+    LOGW("Refusing non-AArch64/64-bit target process %d", pid);
+    return false;
+  }
+
+  return true;
+}
 
 bool inject_on_main(int pid, const char *lib_path, uintptr_t libc_init_target, uintptr_t libc_init_got_slot) {
   LOGI("injecting %s to zygote %d via GOT hook", lib_path, pid);
@@ -139,6 +166,11 @@ bool inject_on_main(int pid, const char *lib_path, uintptr_t libc_init_target, u
   }
 
 bool trace_zygote(int pid) {
+  if (!is_arm64_process((pid_t)pid)) {
+    LOGE("Refusing to inject into non-ARM64 process %d", pid);
+    return false;
+  }
+
   LOGI("start tracing %d (tracer %d)", pid, getpid());
 
   /* INFO: Set value 0 to make compiler happy. */
