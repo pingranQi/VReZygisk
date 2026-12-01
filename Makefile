@@ -1,24 +1,25 @@
-BUILD_DIR ?= $(CURDIR)/build/$(ROOT_IMPL)
 ROOT_IMPL ?= ksu
-
+BUILD_DIR ?= $(CURDIR)/build/$(ROOT_IMPL)
 include common.mk
 
 ifeq ($(ROOT_IMPL),ksu)
 FLAVOR_NAME := KernelSU
+MODULE_LABEL := $(MODULE_NAME)
+ZIP_PREFIX := ReZygisk
 else ifeq ($(ROOT_IMPL),apatch)
 FLAVOR_NAME := APatch
-else ifeq ($(ROOT_IMPL),magisk)
-FLAVOR_NAME := Magisk
+MODULE_LABEL := $(MODULE_NAME) (APatch)
+ZIP_PREFIX := ReZygisk-APatch
 else
-$(error Unsupported ROOT_IMPL '$(ROOT_IMPL)'; choose ksu, apatch or magisk)
+$(error Unsupported ROOT_IMPL '$(ROOT_IMPL)'; choose ksu or apatch (APatch + Magisk))
 endif
 
+.DEFAULT_GOAL := all
 OBJ_DIR = $(BUILD_DIR)/obj/$(BUILD_TYPE)
 MODULE_OUT = $(BUILD_DIR)/module/$(BUILD_TYPE)
 ZIP_DIR = $(BUILD_DIR)/out
-
 ZKSU_VERSION = $(VER_NAME)-$(VER_CODE)-$(COMMIT_HASH)-$(BUILD_TYPE)
-ZIP_NAME = ReZygisk-$(FLAVOR_NAME)-$(VER_NAME)-$(VER_CODE)-$(COMMIT_HASH)-$(BUILD_TYPE).zip
+ZIP_NAME = $(ZIP_PREFIX)-$(VER_NAME)-$(VER_CODE)-$(COMMIT_HASH)-$(BUILD_TYPE).zip
 ZIP_FILE = $(ZIP_DIR)/$(ZIP_NAME)
 
 ifeq ($(TERMUX_VERSION),)
@@ -33,24 +34,14 @@ endif
 LOADER_DONE = $(OBJ_DIR)/loader/.done
 ZYGISKD_DONE = $(OBJ_DIR)/zygiskd/.done
 MODULE_DONE = $(BUILD_DIR)/module-$(BUILD_TYPE).done
+LOADER_INPUTS = common.mk loader/Makefile $(shell find loader/src -type f | sort)
+ZYGISKD_INPUTS = common.mk zygiskd/Makefile $(shell find zygiskd/src -type f | sort) $(shell find loader/src/include -type f 2>/dev/null | sort)
+MODULE_INPUTS = scripts/sign.py $(shell find module/src -type f | sort) $(wildcard module/private_key module/public_key)
 
-LOADER_INPUTS = common.mk loader/Makefile \
-        $(shell find loader/src -type f | sort)
-
-ZYGISKD_INPUTS = common.mk zygiskd/Makefile \
-        $(shell find zygiskd/src -type f | sort)
-
-MODULE_INPUTS = scripts/sign.py \
-        $(shell find module/src -type f | sort) \
-        $(wildcard module/private_key module/public_key)
-
-.PHONY: all all-flavors kernelsu apatch magisk debug release build clean \
-        installKsu installMagisk installAPatch install-flavor \
-        installKsuAndReboot installMagiskAndReboot installAPatchAndReboot analyzer
+.PHONY: all all-flavors kernelsu apatch magisk debug release build clean installKsu installMagisk installAPatch install-flavor installKsuAndReboot installMagiskAndReboot installAPatchAndReboot analyzer
 
 all: debug release
-
-all-flavors: kernelsu apatch magisk
+all-flavors: kernelsu apatch
 
 kernelsu:
 	$(MAKE) ROOT_IMPL=ksu BUILD_DIR=$(CURDIR)/build/ksu debug
@@ -60,16 +51,13 @@ apatch:
 	$(MAKE) ROOT_IMPL=apatch BUILD_DIR=$(CURDIR)/build/apatch debug
 	$(MAKE) ROOT_IMPL=apatch BUILD_DIR=$(CURDIR)/build/apatch release
 
-magisk:
-	$(MAKE) ROOT_IMPL=magisk BUILD_DIR=$(CURDIR)/build/magisk debug
-	$(MAKE) ROOT_IMPL=magisk BUILD_DIR=$(CURDIR)/build/magisk release
+# Compatibility alias: Magisk is included in the APatch-flavour archive.
+magisk: apatch
 
 debug:
 	$(MAKE) BUILD_TYPE=debug BUILD_DIR=$(BUILD_DIR) build
-
 release:
 	$(MAKE) BUILD_TYPE=release BUILD_DIR=$(BUILD_DIR) build
-
 build: $(ZIP_FILE)
 
 $(LOADER_DONE): $(LOADER_INPUTS)
@@ -90,11 +78,14 @@ $(MODULE_DONE): $(LOADER_DONE) $(ZYGISKD_DONE) $(MODULE_INPUTS)
 	@if [ "$(ROOT_IMPL)" = "ksu" ]; then sed -e '/^allow zygote su /d' module/src/sepolicy.rule > $(MODULE_OUT)/sepolicy.rule; else sed -e '/^allow zygote ksu /d' module/src/sepolicy.rule > $(MODULE_OUT)/sepolicy.rule; fi
 	@if [ "$(ROOT_IMPL)" = "ksu" ]; then cp module/src/late-load.sh $(MODULE_OUT)/; fi
 	@sed -e 's/$${moduleId}/$(MODULE_ID)/g' \
-	    -e 's/$${moduleName}/$(MODULE_NAME) ($(FLAVOR_NAME))/g' \
+	    -e 's/$${moduleName}/$(MODULE_LABEL)/g' \
 	    -e 's/$${versionName}/$(VER_NAME) ($(VER_CODE)-$(COMMIT_HASH)-$(BUILD_TYPE))/g' \
 	    -e 's/$${versionCode}/$(VER_CODE)/g' \
 	    module/src/module.prop > $(MODULE_OUT)/module.prop
-	@if [ "$(ROOT_IMPL)" != "ksu" ]; then sed -i '/^managedFeatures=/d' $(MODULE_OUT)/module.prop; fi
+	@if [ "$(ROOT_IMPL)" = "apatch" ]; then \
+		sed -i 's@/main/update.json@/main/update-apatch.json@' $(MODULE_OUT)/module.prop; \
+		sed -i '/^managedFeatures=/d' $(MODULE_OUT)/module.prop; \
+	fi
 	@for script in customize.sh post-fs-data.sh service.sh uninstall.sh; do \
 		sed -e 's/@DEBUG@/$(if $(filter debug,$(BUILD_TYPE)),true,false)/g' \
 		    -e 's/@ROOT_IMPL@/$(ROOT_IMPL)/g' \
@@ -108,7 +99,7 @@ $(MODULE_DONE): $(LOADER_DONE) $(ZYGISKD_DONE) $(MODULE_INPUTS)
 	@cp $(OBJ_DIR)/zygiskd/arm64-v8a/zygiskd $(MODULE_OUT)/bin/arm64-v8a/zygiskd
 	@cp $(OBJ_DIR)/loader/arm64-v8a/stripped/libzygisk.so $(MODULE_OUT)/lib/arm64-v8a/libzygisk.so
 	@cp $(OBJ_DIR)/loader/arm64-v8a/stripped/libzygisk_ptrace.so $(MODULE_OUT)/lib/arm64-v8a/libzygisk_ptrace.so
-	@if [ -f module/private_key ]; then \
+	@if [ -f module/private_key ] && [ -f module/public_key ]; then \
 		python3 scripts/sign.py $(MODULE_OUT) module/private_key module/public_key; \
 	else \
 		python3 scripts/sign.py --no-sign $(MODULE_OUT); \
@@ -119,20 +110,21 @@ $(MODULE_DONE): $(LOADER_DONE) $(ZYGISKD_DONE) $(MODULE_INPUTS)
 $(ZIP_FILE): $(MODULE_DONE)
 	@mkdir -p $(ZIP_DIR)
 	@rm -f $@
-	@cd $(MODULE_OUT) && zip -q -r -9 -X $@ . -x '*.DS_Store' -x '*/.git/*'
+	@cd $(MODULE_OUT) && zip -q -r -9 -X $@ . -x '*.DS_Store' -x '*/.git/*' -x '*.swp' -x '*~'
+	@unzip -tq $@ >/dev/null
 
 installKsu:
 	$(MAKE) ROOT_IMPL=ksu BUILD_DIR=$(CURDIR)/build/ksu release
-	$(MAKE) ROOT_IMPL=ksu BUILD_DIR=$(CURDIR)/build/ksu install-flavor
+	$(MAKE) ROOT_IMPL=ksu BUILD_DIR=$(CURDIR)/build/ksu INSTALL_COMMAND="/data/adb/ksu/bin/ksud module install" install-flavor
 installAPatch:
 	$(MAKE) ROOT_IMPL=apatch BUILD_DIR=$(CURDIR)/build/apatch release
-	$(MAKE) ROOT_IMPL=apatch BUILD_DIR=$(CURDIR)/build/apatch install-flavor
+	$(MAKE) ROOT_IMPL=apatch BUILD_DIR=$(CURDIR)/build/apatch INSTALL_COMMAND="/data/adb/apd module install" install-flavor
 installMagisk:
-	$(MAKE) ROOT_IMPL=magisk BUILD_DIR=$(CURDIR)/build/magisk release
-	$(MAKE) ROOT_IMPL=magisk BUILD_DIR=$(CURDIR)/build/magisk install-flavor
-
+	$(MAKE) ROOT_IMPL=apatch BUILD_DIR=$(CURDIR)/build/apatch release
+	$(MAKE) ROOT_IMPL=apatch BUILD_DIR=$(CURDIR)/build/apatch INSTALL_COMMAND="magisk --install-module" install-flavor
 install-flavor:
-	$(ADB_CMD) su -c '$(if $(filter ksu,$(ROOT_IMPL)),/data/adb/ksu/bin/ksud module install $(INSTALL_PATH),$(if $(filter apatch,$(ROOT_IMPL)),/data/adb/apd module install $(INSTALL_PATH),magisk --install-module $(INSTALL_PATH)))'
+	$(ADB_CMD) su -c '$(INSTALL_COMMAND) $(INSTALL_PATH)'
+
 installKsuAndReboot: installKsu
 	$(REBOOT_CMD)
 installMagiskAndReboot: installMagisk

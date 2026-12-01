@@ -2,7 +2,7 @@
 
 [English](../README.md)
 
-ReZygisk 是 Zygisk Next 的一个分支，是 Zygisk 的独立实现，为 KernelSU、APatch 和 Magisk 提供 Zygisk API 支持。
+ReZygisk 是 Zygisk Next 的一个分支，是 Zygisk 的独立实现。发行包拆分为 KernelSU 版和 APatch/Magisk 共用版，均仅支持 ARM64。
 
 **本仓库版本仅支持 ARM64（arm64-v8a）。** 已移除 armeabi-v7a、x86、x86_64 的编译、打包、安装与注入支持；监控器仅识别 `/system/bin/app_process64`，不再注入 `app_process32` 或 32 位 Tango translator。同时完整移除 WebUI 及其资源和安装流程。模块管理由 Root 管理器完成。
 
@@ -39,15 +39,14 @@ Zygisk Next 的最新版本不是开源的，其代码完全由其开发者保�
 
 | 压缩包 | 目标 | 安装入口 |
 |---|---|---|
-| `ReZygisk-KernelSU-*-release.zip` | KernelSU | KernelSU 应用 |
-| `ReZygisk-APatch-*-release.zip` | APatch | APatch 应用 |
-| `ReZygisk-Magisk-*-release.zip` | Magisk | Magisk 应用 |
+| `ReZygisk-*-release.zip` | KernelSU | KernelSU 应用 |
+| `ReZygisk-APatch-*-release.zip` | APatch 或 Magisk | APatch 或 Magisk 应用 |
 
 Release 会剥离 native 符号并在编译时移除 native 日志；Debug 保留诊断日志，仅用于排障。全部版本仅支持 ARM64（`arm64-v8a`）和 Android API 25+。
 
 ### 2. 刷入 ZIP
 
-从对应 Root 管理器的模块页面刷入。安装器会检查 Root 类型和最低版本，不匹配会直接终止。Magisk 用户必须先关闭 Magisk 内置 Zygisk。
+从对应 Root 管理器的模块页面刷入。KernelSU 包仅接受 KernelSU；APatch 包同时接受 APatch 和 Magisk，并在运行时选择对应后端。安装器会检查管理器类型和最低版本，不匹配会直接终止。Magisk 用户必须先关闭内置 Zygisk。
 
 > [!WARNING]
 > Magisk 用户必须关闭内置 Zygisk，避免与 ReZygisk 冲突。
@@ -60,12 +59,12 @@ Release 会剥离 native 符号并在编译时移除 native 日志；Debug 保�
 
 使用 Android NDK r30 LTS（`30.0.16248370`）：
 
-- `make ROOT_IMPL=ksu all`：构建 KernelSU Debug + Release。
-- `make ROOT_IMPL=apatch all`：构建 APatch Debug + Release。
-- `make ROOT_IMPL=magisk all`：构建 Magisk Debug + Release。
-- `make all-flavors`：一次构建全部三种版本。
+- `make` 或 `make ROOT_IMPL=ksu all`：构建 KernelSU Debug + Release。
+- `make ROOT_IMPL=apatch all`：构建 APatch/Magisk 共用版 Debug + Release。
+- `make all-flavors`：构建两种发行包。
+- `make installAPatch` / `make installMagisk`：通过对应管理器 CLI 安装同一个 APatch/Magisk 包。
 
-三个版本的对象文件和缓存分别位于 `build/ksu`、`build/apatch`、`build/magisk`，互不复用。Release ZIP 使用最高压缩等级并排除文件系统元数据。
+KernelSU 与 APatch/Magisk 分别使用 `build/ksu`、`build/apatch` 独立构建缓存。Release ZIP 使用最高压缩等级、排除文件系统元数据，并执行 ZIP 完整性检查。推送 `v*` 标签会发布两个发行包并更新独立的 `update.json` / `update-apatch.json` 通道。
 
 ## KernelSU Late load
 

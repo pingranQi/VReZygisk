@@ -4,4 +4,5 @@ version=${versionName}
 versionCode=${versionCode}
 author=The PerformanC Organization
 description=Standalone implementation of Zygisk.
+updateJson=https://raw.githubusercontent.com/pingranQi/Vrezygisk/main/update.json
 managedFeatures=kernel_umount

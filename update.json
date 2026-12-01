@@ -1,0 +1,6 @@
+{
+  "version": "v0.0.0",
+  "versionCode": 0,
+  "zipUrl": "https://github.com/pingranQi/Vrezygisk/releases/latest/download/ReZygisk-release.zip",
+  "changelog": "KernelSU update channel. Populated automatically by the tagged release workflow."
+}

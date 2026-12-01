@@ -3,6 +3,7 @@ name: Trusted CI
 on:
   push:
     branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
@@ -10,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        root_impl: [ksu, apatch, magisk]
+        root_impl: [ksu, apatch]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -18,16 +19,18 @@ jobs:
           submodules: "recursive"
           fetch-depth: 0
 
-      - name: Setup keys
+      - name: Setup signing keys
         env:
           private_key: ${{ secrets.ORG_PRIVATE_KEY }}
           public_key: ${{ secrets.ORG_PUBLIC_KEY }}
         run: |
-          if [ -z "$private_key" ] || [ -z "$public_key" ]; then
-            echo "Private or public key is not set."
+          if [ -z "$private_key" ] && [ -z "$public_key" ]; then
+            echo "::warning::Signing keys are not configured; building unsigned archives."
           else
-            echo "$private_key" | base64 -d > module/private_key
-            echo "$public_key" | base64 -d > module/public_key
+            printf '%s' "$private_key" | base64 -d > module/private_key
+            printf '%s' "$public_key" | base64 -d > module/public_key
+            test -s module/private_key
+            test -s module/public_key
           fi
 
       - name: Setup NDK_PATH
@@ -37,18 +40,36 @@ jobs:
           test "$actual" = "30.0.16248370" || { echo "Expected Android NDK 30.0.16248370, found $actual"; exit 1; }
 
       - name: Build flavor
-        run: |
-          make ROOT_IMPL=${{ matrix.root_impl }} all
+        run: make ROOT_IMPL=${{ matrix.root_impl }} all
 
-      - name: Verify archive contents
+      - name: Verify archive layout
+        shell: bash
         run: |
+          set -euo pipefail
           for zipfile in build/${{ matrix.root_impl }}/out/*-release.zip build/${{ matrix.root_impl }}/out/*-debug.zip; do
             test -f "$zipfile"
-            unzip -t "$zipfile"
-            if [ "${{ matrix.root_impl }}" != "ksu" ]; then
-              ! unzip -Z1 "$zipfile" | grep -q '^late-load.sh$'
+            unzip -tq "$zipfile"
+            listing=$(unzip -Z1 "$zipfile")
+            grep -qx 'bin/arm64-v8a/zygiskd' <<< "$listing"
+            grep -qx 'lib/arm64-v8a/libzygisk.so' <<< "$listing"
+            ! grep -Eq '(^|/)armeabi-v7a/|(^|/)x86_64?/' <<< "$listing"
+            if [ "${{ matrix.root_impl }}" = "ksu" ]; then
+              grep -qx 'late-load.sh' <<< "$listing"
+              unzip -p "$zipfile" module.prop | grep -q 'update.json'
+              unzip -p "$zipfile" module.prop | grep -q '^managedFeatures=kernel_umount$'
+            else
+              ! grep -qx 'late-load.sh' <<< "$listing"
+              unzip -p "$zipfile" module.prop | grep -q 'update-apatch.json'
+              ! unzip -p "$zipfile" module.prop | grep -q '^managedFeatures='
+              unzip -p "$zipfile" customize.sh | grep -q 'APATCH_VER_CODE'
+              unzip -p "$zipfile" customize.sh | grep -q 'MAGISK_VER_CODE'
             fi
           done
+
+      - name: Report archive sizes
+        run: |
+          du -h build/${{ matrix.root_impl }}/out/*.zip
+          ls -lh build/${{ matrix.root_impl }}/out/*.zip
 
       - name: Upload release
         uses: actions/upload-artifact@v7

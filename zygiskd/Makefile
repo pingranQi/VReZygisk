@@ -10,13 +10,10 @@ ifeq ($(ROOT_IMPL),ksu)
 	ROOT_IMPL_SRCS = src/root_impl/kernelsu.c
 	ROOT_IMPL_CFLAGS = -DROOT_IMPL_KSU
 else ifeq ($(ROOT_IMPL),apatch)
-	ROOT_IMPL_SRCS = src/root_impl/apatch.c
+	ROOT_IMPL_SRCS = src/root_impl/apatch.c src/root_impl/magisk.c
 	ROOT_IMPL_CFLAGS = -DROOT_IMPL_APATCH
-else ifeq ($(ROOT_IMPL),magisk)
-	ROOT_IMPL_SRCS = src/root_impl/magisk.c
-	ROOT_IMPL_CFLAGS = -DROOT_IMPL_MAGISK
 else
-	$(error Unsupported ROOT_IMPL '$(ROOT_IMPL)')
+	$(error Unsupported ROOT_IMPL '$(ROOT_IMPL)'; choose ksu or apatch)
 endif
 
 ifeq ($(BUILD_TYPE),release)

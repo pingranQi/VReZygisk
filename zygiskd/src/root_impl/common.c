@@ -13,10 +13,9 @@
 #include "kernelsu.h"
 #elif defined(ROOT_IMPL_APATCH)
 #include "apatch.h"
-#elif defined(ROOT_IMPL_MAGISK)
 #include "magisk.h"
 #else
-#error "A single ROOT_IMPL_* backend must be selected at compile time"
+#error "A supported ROOT_IMPL_* backend must be selected at compile time"
 #endif
 
 static struct root_impl impl;
@@ -34,42 +33,36 @@ void root_impls_setup(void) {
   }
 #elif defined(ROOT_IMPL_APATCH)
   apatch_get_existence(&state);
-  impl.impl = state.state == Supported ? APatch : None;
-#elif defined(ROOT_IMPL_MAGISK)
-  magisk_get_existence(&state);
-  impl.impl = state.state == Supported ? Magisk : None;
+  if (state.state == Supported) {
+    impl.impl = APatch;
+  } else if (state.state == Inexistent) {
+    /* APatch archive also supports Magisk; prefer APatch when both are present. */
+    memset(&state, 0, sizeof(state));
+    magisk_get_existence(&state);
+    impl.impl = state.state == Supported ? Magisk : None;
+  } else {
+    impl.impl = None;
+  }
 #endif
 
   switch (impl.impl) {
-    case None:
-      LOGE("The selected root implementation is not available or is too old.");
-      break;
-    case KernelSU:
-      LOGI("KernelSU root implementation selected.");
-      break;
-    case APatch:
-      LOGI("APatch root implementation selected.");
-      break;
-    case Magisk:
-      LOGI("Magisk root implementation selected.");
-      break;
-    case Multiple:
-      LOGE("Multiple root implementations are not supported in a flavor build.");
-      break;
+    case None: LOGE("The selected root implementation is not available or is too old."); break;
+    case KernelSU: LOGI("KernelSU root implementation selected."); break;
+    case APatch: LOGI("APatch root implementation selected."); break;
+    case Magisk: LOGI("Magisk root implementation selected."); break;
+    case Multiple: LOGE("Multiple root implementations are not supported in a flavor build."); break;
   }
 }
 
-void get_impl(struct root_impl *uimpl) {
-  *uimpl = impl;
-}
+void get_impl(struct root_impl *uimpl) { *uimpl = impl; }
 
 bool uid_granted_root(uid_t uid) {
 #if defined(ROOT_IMPL_KSU)
   return impl.impl == KernelSU && ksu_uid_granted_root(uid);
 #elif defined(ROOT_IMPL_APATCH)
-  return impl.impl == APatch && apatch_uid_granted_root(uid);
-#elif defined(ROOT_IMPL_MAGISK)
-  return impl.impl == Magisk && magisk_uid_granted_root(uid);
+  if (impl.impl == APatch) return apatch_uid_granted_root(uid);
+  if (impl.impl == Magisk) return magisk_uid_granted_root(uid);
+  return false;
 #endif
 }
 
@@ -78,10 +71,12 @@ bool uid_should_umount(uid_t uid, const char *const process) {
   (void)process;
   return impl.impl == KernelSU && ksu_uid_should_umount(uid);
 #elif defined(ROOT_IMPL_APATCH)
-  return impl.impl == APatch && apatch_uid_should_umount(uid, process);
-#elif defined(ROOT_IMPL_MAGISK)
-  (void)uid;
-  return impl.impl == Magisk && magisk_uid_should_umount(process);
+  if (impl.impl == APatch) return apatch_uid_should_umount(uid, process);
+  if (impl.impl == Magisk) {
+    (void)uid;
+    return magisk_uid_should_umount(process);
+  }
+  return false;
 #endif
 }
 
@@ -96,19 +91,15 @@ uid_t uid_from_pkg(const char *restrict pkg) {
   struct stat st = { 0 };
   bool found = false;
   while ((entry = readdir(dir)) != NULL) {
-    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
-      continue;
-
+    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
     char stat_path[PATH_MAX];
     snprintf(stat_path, sizeof(stat_path), "/data/user_de/%s/%s", entry->d_name, pkg);
     if (stat(stat_path, &st) == 0) {
       found = true;
       break;
     }
-    if (errno != ENOENT)
-      LOGE("Failed to stat manager path %s: %s", stat_path, strerror(errno));
+    if (errno != ENOENT) LOGE("Failed to stat manager path %s: %s", stat_path, strerror(errno));
   }
-
   closedir(dir);
   return found ? APP_ID(st.st_uid) : 0;
 }
@@ -117,9 +108,9 @@ bool uid_is_manager(uid_t uid) {
 #if defined(ROOT_IMPL_KSU)
   return impl.impl == KernelSU && ksu_uid_is_manager(uid);
 #elif defined(ROOT_IMPL_APATCH)
-  return impl.impl == APatch && apatch_uid_is_manager(uid);
-#elif defined(ROOT_IMPL_MAGISK)
-  return impl.impl == Magisk && magisk_uid_is_manager(uid);
+  if (impl.impl == APatch) return apatch_uid_is_manager(uid);
+  if (impl.impl == Magisk) return magisk_uid_is_manager(uid);
+  return false;
 #endif
 }
 

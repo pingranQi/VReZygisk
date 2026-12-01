@@ -1,0 +1,129 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: "recursive"
+          fetch-depth: 0
+
+      - name: Setup signing keys
+        env:
+          private_key: ${{ secrets.ORG_PRIVATE_KEY }}
+          public_key: ${{ secrets.ORG_PUBLIC_KEY }}
+        run: |
+          if [ -z "$private_key" ] && [ -z "$public_key" ]; then
+            echo "::warning::No signing keys configured; release archives will be unsigned."
+            exit 0
+          fi
+          printf '%s' "$private_key" | base64 -d > module/private_key
+          printf '%s' "$public_key" | base64 -d > module/public_key
+          test -s module/private_key
+          test -s module/public_key
+
+      - name: Setup NDK_PATH
+        run: |
+          echo "NDK_PATH=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV
+          actual=$(grep '^Pkg.Revision' "$ANDROID_NDK_LATEST_HOME/source.properties" | cut -d= -f2 | tr -d ' ')
+          test "$actual" = "30.0.16248370" || { echo "Expected Android NDK 30.0.16248370, found $actual"; exit 1; }
+
+      - name: Build both release flavors
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          version_code=$(git rev-list HEAD --count)
+          commit_hash=$(git rev-parse --short HEAD)
+          make ROOT_IMPL=ksu BUILD_DIR="$GITHUB_WORKSPACE/build/ksu" VER_NAME="$RELEASE_VERSION" VER_CODE="$version_code" COMMIT_HASH="$commit_hash" release
+          make ROOT_IMPL=apatch BUILD_DIR="$GITHUB_WORKSPACE/build/apatch" VER_NAME="$RELEASE_VERSION" VER_CODE="$version_code" COMMIT_HASH="$commit_hash" release
+          echo "VERSION_CODE=$version_code" >> "$GITHUB_ENV"
+          echo "COMMIT_HASH=$commit_hash" >> "$GITHUB_ENV"
+
+      - name: Verify release archives
+        run: |
+          set -euo pipefail
+          ksu_zip=(build/ksu/out/ReZygisk-*-release.zip)
+          apatch_zip=(build/apatch/out/ReZygisk-APatch-*-release.zip)
+          test -f "${ksu_zip[0]}"
+          test -f "${apatch_zip[0]}"
+          unzip -tq "${ksu_zip[0]}"
+          unzip -tq "${apatch_zip[0]}"
+          ! unzip -Z1 "${apatch_zip[0]}" | grep -qx 'late-load.sh'
+
+      - name: Generate update channels
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          version = os.environ["RELEASE_VERSION"]
+          repo = os.environ["REPOSITORY"]
+          code = int(os.environ["VERSION_CODE"])
+          commit = os.environ["COMMIT_HASH"]
+          base = f"https://github.com/{repo}/releases/download/{version}"
+          for filename, asset, description in (
+              ("update.json", f"ReZygisk-{version}-{code}-{commit}-release.zip", "KernelSU"),
+              ("update-apatch.json", f"ReZygisk-APatch-{version}-{code}-{commit}-release.zip", "APatch/Magisk"),
+          ):
+              payload = {
+                  "version": version,
+                  "versionCode": code,
+                  "zipUrl": f"{base}/{asset}",
+                  "changelog": f"ReZygisk {version} ({description} channel)",
+              }
+              with open(filename, "w", encoding="utf-8") as f:
+                  json.dump(payload, f, ensure_ascii=False, indent=2)
+                  f.write("\n")
+          PY
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_VERSION" \
+            build/ksu/out/ReZygisk-*-release.zip \
+            build/apatch/out/ReZygisk-APatch-*-release.zip \
+            --title "ReZygisk $RELEASE_VERSION" \
+            --generate-notes
+
+      - name: Update module update channels on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp update.json "$RUNNER_TEMP/update.json"
+          cp update-apatch.json "$RUNNER_TEMP/update-apatch.json"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B update-channels origin/main
+          cp "$RUNNER_TEMP/update.json" update.json
+          cp "$RUNNER_TEMP/update-apatch.json" update-apatch.json
+          git add update.json update-apatch.json
+          if git diff --cached --quiet; then
+            echo "Update channels already current."
+          else
+            git commit -m "release: update module channels for $GITHUB_REF_NAME"
+            git push origin HEAD:main
+          fi
+
+      - name: Upload update channel files
+        uses: actions/upload-artifact@v7
+        with:
+          name: ReZygisk-update-channels
+          path: |
+            update.json
+            update-apatch.json
+          archive: false
+          if-no-files-found: error

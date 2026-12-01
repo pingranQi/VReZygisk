@@ -2,7 +2,7 @@
 
 [Español(Argentina)](/READMEs/README_es-AR.md)|[Bahasa Indonesia](/READMEs/README_id-ID.md)|[Português Brasileiro](/READMEs/README_pt-BR.md)|[Українська](/READMEs/README_uk-UA.md)|[Tiếng Việt](/READMEs/README_vi-VN.md)|[فارسی](/READMEs/README_fa-IR.md)|[简体中文](/READMEs/README_zh-CN.md)
 
-ReZygisk is a fork of Zygisk Next, a standalone implementation of Zygisk, providing Zygisk API support for KernelSU, APatch and Magisk.
+ReZygisk is a fork of Zygisk Next, a standalone implementation of Zygisk. It ships two ARM64-only archives: a KernelSU build and a shared APatch/Magisk build.
 
 This repository build is intentionally **ARM64-only**. It builds and injects only `arm64-v8a`; 32-bit ARM, x86 and x86_64 support has been removed. The monitor only selects `/system/bin/app_process64`; `app_process32` and the 32-bit Tango translator injection path are disabled. The WebUI has also been removed; module management is performed through the root manager.
 
@@ -41,15 +41,14 @@ Each archive contains only one root-manager backend. Do not flash a package buil
 
 | Archive | Target | Install from |
 |---|---|---|
-| `ReZygisk-KernelSU-*-release.zip` | KernelSU | KernelSU app |
-| `ReZygisk-APatch-*-release.zip` | APatch | APatch app |
-| `ReZygisk-Magisk-*-release.zip` | Magisk | Magisk app |
+| `ReZygisk-*-release.zip` | KernelSU | KernelSU app |
+| `ReZygisk-APatch-*-release.zip` | APatch or Magisk | APatch or Magisk app |
 
 Release builds strip native symbols and compile out native logging. Debug builds retain diagnostics and are intended only for troubleshooting. All flavors target ARM64 (`arm64-v8a`) and Android API 25+.
 
 ### 2. Flash the zip
 
-Flash the archive from its matching root-manager app. The installer checks the manager type and minimum version and aborts on a mismatch. Magisk users must disable built-in Zygisk before enabling ReZygisk.
+Flash the archive from its matching root-manager app. The KernelSU archive only accepts KernelSU. The APatch archive accepts APatch or Magisk and selects the corresponding backend at runtime. The installer checks the manager type and minimum version and aborts on a mismatch. Magisk users must disable built-in Zygisk before enabling ReZygisk.
 
 > [!WARNING]
 > Magisk users must disable built-in Zygisk because it conflicts with ReZygisk.
@@ -62,12 +61,12 @@ After rebooting, check the module description in the root manager. The monitor a
 
 Use Android NDK r30 LTS (`30.0.16248370`):
 
-- `make ROOT_IMPL=ksu all` — KernelSU debug + release.
-- `make ROOT_IMPL=apatch all` — APatch debug + release.
-- `make ROOT_IMPL=magisk all` — Magisk debug + release.
-- `make all-flavors` — build all three flavors.
+- `make` or `make ROOT_IMPL=ksu all` — KernelSU debug + release.
+- `make ROOT_IMPL=apatch all` — shared APatch/Magisk debug + release.
+- `make all-flavors` — build both distribution packages.
+- `make installAPatch` / `make installMagisk` — install the same APatch/Magisk archive through the selected manager CLI.
 
-Each flavor has an isolated build/cache directory under `build/ksu`, `build/apatch` or `build/magisk`. Release archives use maximum ZIP compression and exclude filesystem metadata.
+The KernelSU and APatch/Magisk builds use isolated caches under `build/ksu` and `build/apatch`. Release archives use maximum ZIP compression, exclude filesystem metadata, and are checked with `unzip -t`. Pushing a `v*` tag publishes both archives and refreshes the independent `update.json` / `update-apatch.json` channels.
 
 ## Late load
 
