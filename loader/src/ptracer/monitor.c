@@ -1,5 +1,7 @@
 #include <stdlib.h>
 #include <dirent.h>
+#include <limits.h>
+#include <signal.h>
 #include <string.h>
 #include <time.h>
 #include <errno.h>
