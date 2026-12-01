@@ -7,6 +7,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        root_impl: [ksu, apatch, magisk]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -32,18 +36,32 @@ jobs:
           actual=$(grep '^Pkg.Revision' "$ANDROID_NDK_LATEST_HOME/source.properties" | cut -d= -f2 | tr -d ' ')
           test "$actual" = "30.0.16248370" || { echo "Expected Android NDK 30.0.16248370, found $actual"; exit 1; }
 
-      - name: Build
+      - name: Build flavor
         run: |
-          make all -j$(nproc)
+          make ROOT_IMPL=${{ matrix.root_impl }} BUILD_DIR=build/${{ matrix.root_impl }} all
+
+      - name: Verify archive contents
+        run: |
+          for zipfile in build/${{ matrix.root_impl }}/out/*-release.zip build/${{ matrix.root_impl }}/out/*-debug.zip; do
+            test -f "$zipfile"
+            unzip -t "$zipfile"
+            if [ "${{ matrix.root_impl }}" != "ksu" ]; then
+              ! unzip -Z1 "$zipfile" | grep -q '^late-load.sh$'
+            fi
+          done
 
       - name: Upload release
         uses: actions/upload-artifact@v7
         with:
-          path: "build/out/ReZygisk-v*-release.zip"
+          name: ReZygisk-${{ matrix.root_impl }}-release
+          path: "build/${{ matrix.root_impl }}/out/*-release.zip"
+          if-no-files-found: error
           archive: false
 
       - name: Upload debug
         uses: actions/upload-artifact@v7
         with:
-          path: "build/out/ReZygisk-v*-debug.zip"
+          name: ReZygisk-${{ matrix.root_impl }}-debug
+          path: "build/${{ matrix.root_impl }}/out/*-debug.zip"
+          if-no-files-found: error
           archive: false

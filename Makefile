@@ -86,13 +86,15 @@ $(MODULE_DONE): $(LOADER_DONE) $(ZYGISKD_DONE) $(MODULE_INPUTS)
 	@rm -rf $(MODULE_OUT)
 	@mkdir -p $(MODULE_OUT)/META-INF/com/google/android
 	@cp module/src/META-INF/com/google/android/update-binary module/src/META-INF/com/google/android/updater-script $(MODULE_OUT)/META-INF/com/google/android/
-	@cp module/src/verify.sh module/src/sepolicy.rule module/src/rezygisk.sh $(MODULE_OUT)/
+	@cp module/src/verify.sh module/src/rezygisk.sh $(MODULE_OUT)/
+	@if [ "$(ROOT_IMPL)" = "ksu" ]; then sed -e '/^allow zygote su /d' module/src/sepolicy.rule > $(MODULE_OUT)/sepolicy.rule; else sed -e '/^allow zygote ksu /d' module/src/sepolicy.rule > $(MODULE_OUT)/sepolicy.rule; fi
 	@if [ "$(ROOT_IMPL)" = "ksu" ]; then cp module/src/late-load.sh $(MODULE_OUT)/; fi
 	@sed -e 's/${moduleId}/$(MODULE_ID)/g' \
 	    -e 's/${moduleName}/$(MODULE_NAME) ($(FLAVOR_NAME))/g' \
 	    -e 's/${versionName}/$(VER_NAME) ($(VER_CODE)-$(COMMIT_HASH)-$(BUILD_TYPE))/g' \
 	    -e 's/${versionCode}/$(VER_CODE)/g' \
 	    module/src/module.prop > $(MODULE_OUT)/module.prop
+	@if [ "$(ROOT_IMPL)" != "ksu" ]; then sed -i '/^managedFeatures=/d' $(MODULE_OUT)/module.prop; fi
 	@for script in customize.sh post-fs-data.sh service.sh uninstall.sh; do \
 		sed -e 's/@DEBUG@/$(if $(filter debug,$(BUILD_TYPE)),true,false)/g' \
 		    -e 's/@ROOT_IMPL@/$(ROOT_IMPL)/g' \

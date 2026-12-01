@@ -33,16 +33,21 @@ Zygisk Next 的最新版本不是开源的，其代码完全由其开发者保�
 
 ## 安装
 
-### 1. 选择 ZIP
+### 1. 选择对应 Root 版本
 
-- `release`：正常使用推荐，移除应用层日志并启用优化。
-- `debug`：包含详细日志且不启用优化，仅用于调试。
+每个发行包只编译并携带一种 Root 后端，请勿跨管理器刷入：
 
-仅支持 `arm64-v8a`。不支持 32 位 ARM、x86 和 x86_64 设备。
+| 压缩包 | 目标 | 安装入口 |
+|---|---|---|
+| `ReZygisk-KernelSU-*-release.zip` | KernelSU | KernelSU 应用 |
+| `ReZygisk-APatch-*-release.zip` | APatch | APatch 应用 |
+| `ReZygisk-Magisk-*-release.zip` | Magisk | Magisk 应用 |
+
+Release 会剥离 native 符号并在编译时移除 native 日志；Debug 保留诊断日志，仅用于排障。全部版本仅支持 ARM64（`arm64-v8a`）和 Android API 25+。
 
 ### 2. 刷入 ZIP
 
-通过 KernelSU、APatch 或 Magisk 安装 ZIP。检查安装日志，确认无错误后重启。
+从对应 Root 管理器的模块页面刷入。安装器会检查 Root 类型和最低版本，不匹配会直接终止。Magisk 用户必须先关闭 Magisk 内置 Zygisk。
 
 > [!WARNING]
 > Magisk 用户必须关闭内置 Zygisk，避免与 ReZygisk 冲突。
@@ -50,6 +55,17 @@ Zygisk Next 的最新版本不是开源的，其代码完全由其开发者保�
 ### 3. 验证安装
 
 重启后，在 Root 管理器的模块页面检查状态。应显示 Monitor 和 ReZygisk 64-bit 正常运行；不会启动 32 位 Zygote、app_process32 或 Tango translator 注入。
+
+## 构建
+
+使用 Android NDK r30 LTS（`30.0.16248370`）：
+
+- `make ROOT_IMPL=ksu all`：构建 KernelSU Debug + Release。
+- `make ROOT_IMPL=apatch all`：构建 APatch Debug + Release。
+- `make ROOT_IMPL=magisk all`：构建 Magisk Debug + Release。
+- `make all-flavors`：一次构建全部三种版本。
+
+三个版本的对象文件和缓存分别位于 `build/ksu`、`build/apatch`、`build/magisk`，互不复用。Release ZIP 使用最高压缩等级并排除文件系统元数据。
 
 ## KernelSU Late load
 

@@ -35,16 +35,21 @@ The Zygisk Next developers are famous and trusted in the Android community, howe
 
 ## Installation
 
-### 1. Select the right zip
+### 1. Select the matching flavor
 
-- `release` is recommended for normal use; it removes app-level logging and enables optimizations.
-- `debug` includes verbose logging and no optimizations; use it for debugging.
+Each archive contains only one root-manager backend. Do not flash a package built for another manager:
 
-Only the ARM64 `arm64-v8a` ABI is supported. 32-bit ARM, x86 and x86_64 devices are not supported.
+| Archive | Target | Install from |
+|---|---|---|
+| `ReZygisk-KernelSU-*-release.zip` | KernelSU | KernelSU app |
+| `ReZygisk-APatch-*-release.zip` | APatch | APatch app |
+| `ReZygisk-Magisk-*-release.zip` | Magisk | Magisk app |
+
+Release builds strip native symbols and compile out native logging. Debug builds retain diagnostics and are intended only for troubleshooting. All flavors target ARM64 (`arm64-v8a`) and Android API 25+.
 
 ### 2. Flash the zip
 
-Flash the ZIP using KernelSU, APatch or Magisk. Check the installation log for errors and reboot after installation.
+Flash the archive from its matching root-manager app. The installer checks the manager type and minimum version and aborts on a mismatch. Magisk users must disable built-in Zygisk before enabling ReZygisk.
 
 > [!WARNING]
 > Magisk users must disable built-in Zygisk because it conflicts with ReZygisk.
@@ -52,6 +57,17 @@ Flash the ZIP using KernelSU, APatch or Magisk. Check the installation log for e
 ### 3. Verify the installation
 
 After rebooting, check the module description in the root manager. The monitor and ReZygisk 64-bit status should be reported as running. No 32-bit Zygote, app_process32, or Tango translator injection is started.
+
+## Building
+
+Use Android NDK r30 LTS (`30.0.16248370`):
+
+- `make ROOT_IMPL=ksu all` — KernelSU debug + release.
+- `make ROOT_IMPL=apatch all` — APatch debug + release.
+- `make ROOT_IMPL=magisk all` — Magisk debug + release.
+- `make all-flavors` — build all three flavors.
+
+Each flavor has an isolated build/cache directory under `build/ksu`, `build/apatch` or `build/magisk`. Release archives use maximum ZIP compression and exclude filesystem metadata.
 
 ## Late load
 
