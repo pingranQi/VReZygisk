@@ -41,7 +41,7 @@ Each archive targets a distinct distribution family. The KernelSU archive contai
 
 | Archive | Target | Install from |
 |---|---|---|
-| `ReZygisk-*-release.zip` | KernelSU | KernelSU app |
+| `ReZygisk-v*-release.zip` | KernelSU | KernelSU app |
 | `ReZygisk-APatch-*-release.zip` | APatch or Magisk | APatch or Magisk app |
 
 Release builds strip native symbols and compile out native logging. Debug builds retain diagnostics and are intended only for troubleshooting. All flavors target ARM64 (`arm64-v8a`) and Android API 25+.

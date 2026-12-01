@@ -39,7 +39,7 @@ Zygisk Next 的最新版本不是开源的，其代码完全由其开发者保�
 
 | 压缩包 | 目标 | 安装入口 |
 |---|---|---|
-| `ReZygisk-*-release.zip` | KernelSU | KernelSU 应用 |
+| `ReZygisk-v*-release.zip` | KernelSU | KernelSU 应用 |
 | `ReZygisk-APatch-*-release.zip` | APatch 或 Magisk | APatch 或 Magisk 应用 |
 
 Release 会剥离 native 符号并在编译时移除 native 日志；Debug 保留诊断日志，仅用于排障。全部版本仅支持 ARM64（`arm64-v8a`）和 Android API 25+。
