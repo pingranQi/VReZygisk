@@ -98,6 +98,16 @@ jobs:
             --title "ReZygisk $RELEASE_VERSION" \
             --generate-notes
 
+      - name: Verify published release assets
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/$REPOSITORY/releases/download/$RELEASE_VERSION"
+          curl --fail --location --silent --show-error --head "$base/ReZygisk-$RELEASE_VERSION-$VERSION_CODE-$COMMIT_HASH-release.zip" >/dev/null
+          curl --fail --location --silent --show-error --head "$base/ReZygisk-APatch-$RELEASE_VERSION-$VERSION_CODE-$COMMIT_HASH-release.zip" >/dev/null
+
       - name: Update module update channels on main
         env:
           GH_TOKEN: ${{ github.token }}

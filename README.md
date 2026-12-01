@@ -37,7 +37,7 @@ The Zygisk Next developers are famous and trusted in the Android community, howe
 
 ### 1. Select the matching flavor
 
-Each archive contains only one root-manager backend. Do not flash a package built for another manager:
+Each archive targets a distinct distribution family. The KernelSU archive contains only the KernelSU backend; the APatch archive contains both APatch and Magisk backends and selects one at runtime:
 
 | Archive | Target | Install from |
 |---|---|---|

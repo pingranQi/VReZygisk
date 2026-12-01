@@ -17,7 +17,7 @@ else
 endif
 
 ifeq ($(BUILD_TYPE),release)
-	TYPE_CFLAGS = -O3 -ffast-math -flto -fvisibility=hidden -fdata-sections -ffunction-sections -fno-unwind-tables -fno-asynchronous-unwind-tables
+	TYPE_CFLAGS = -O3 -ffast-math -flto -DNDEBUG -fvisibility=hidden -fdata-sections -ffunction-sections -fno-unwind-tables -fno-asynchronous-unwind-tables
 	TYPE_LDFLAGS = -Wl,--strip-all -Wl,--gc-sections -flto
 else
 	TYPE_CFLAGS = -g -O0 -DDEBUG
