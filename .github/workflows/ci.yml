@@ -27,7 +27,7 @@ jobs:
 
       - name: Build flavor
         run: |
-          make ROOT_IMPL=${{ matrix.root_impl }} BUILD_DIR=build/${{ matrix.root_impl }} all
+          make ROOT_IMPL=${{ matrix.root_impl }} all
 
       - name: Verify archive contents
         run: |
