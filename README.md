@@ -4,7 +4,9 @@
 
 ReZygisk is a fork of Zygisk Next, a standalone implementation of Zygisk, providing Zygisk API support for KernelSU, APatch and Magisk.
 
-The codebase has been rewritten to C entirely, bringing not only a much cleaner codebase that is easier to follow, but also a lighter binaries that are also faster. Custom linkers also have been introduced to future-proof ReZygisk against future detections, not using system linker at all in normal circunstances, defeating any linker-based detection.
+This repository build is intentionally **ARM64-only**. It builds and injects only `arm64-v8a`; 32-bit ARM, x86 and x86_64 support has been removed. The WebUI has also been removed; module management is performed through the root manager.
+
+The codebase has been rewritten to C entirely, bringing not only a much cleaner codebase that is easier to follow, but also lighter and faster binaries. Custom linkers have also been introduced to future-proof ReZygisk.
 
 ## Why?
 
@@ -15,50 +17,41 @@ The Zygisk Next developers are famous and trusted in the Android community, howe
 ## Advantages
 
 - FOSS (Forever)
+- ARM64-only build and injection path
+- No bundled WebUI assets or extraction
 
 ## Dependencies
 
-| Tool            | Description                            |
-|-----------------|----------------------------------------|
-| `Android NDK`   | Native Development Kit for Android     |
+| Tool | Description |
+|---|---|
+| `Android NDK` | Native Development Kit for Android |
 
 ### C Dependencies
 
-| Dependency  | Description                   |
-|-------------|-------------------------------|
-| `PLTI`      | Simple PLT Hook for Android   |
-| `CSOLoader` | SOTA Linux custom linker      |
+| Dependency | Description |
+|---|---|
+| `PLTI` | Simple PLT Hook for Android |
+| `CSOLoader` | SOTA Linux custom linker |
 
 ## Installation
 
 ### 1. Select the right zip
 
-The selection of the build/zip is important, as it will determine how hidden and stable ReZygisk will be. This, however, is not a hard task:
+- `release` is recommended for normal use; it removes app-level logging and enables optimizations.
+- `debug` includes verbose logging and no optimizations; use it for debugging.
 
-- `release` should be the one chosen for most cases, it removes app-level logging and offers more optimized binaries.
-- `debug`, however, offers the opposite, with heavy logging and no optimizations, For this reason, **you should only use it for debugging purposes** and **when obtaining logs for creating an Issue**.
-
-As for branches, you should always use the `main` branch, unless told otherwise by the developers, or if you want to test upcoming features and are aware of the risks involved.
+Only the ARM64 `arm64-v8a` ABI is supported. 32-bit ARM, x86 and x86_64 devices are not supported.
 
 ### 2. Flash the zip
 
-After choosing the right build, you should flash it using your current root manager, like Magisk or KernelSU. You can do this by going to the `Modules` section of your root manager and selecting the zip you downloaded.
-
-After flashing, check the installation logs to ensure there are no errors, and if everything is fine, you can reboot your device.
+Flash the ZIP using KernelSU, APatch or Magisk. Check the installation log for errors and reboot after installation.
 
 > [!WARNING]
-> Magisk users should disable built-in Zygisk, as it will conflict with ReZygisk. This can be done by going to the `Settings` section of Magisk and disabling the `Zygisk` option.
+> Magisk users must disable built-in Zygisk because it conflicts with ReZygisk.
 
 ### 3. Verify the installation
 
-After rebooting, you can verify if ReZygisk is working properly by checking the module description in the `Modules` section of your root manager. The description should indicate that the necessary daemons are running. For example, if your environment supports both 64-bit and 32-bit, it should look similar to this: `[Monitor: ✅, ReZygisk 64-bit: ✅, ReZygisk 32-bit: ✅] Standalone implementation of Zygisk.`
-
-## Translation
-
-There are currently two different ways to contribute translations for ReZygisk:
-
-- For translations of the README, you can create a new file in the `READMEs` folder, following the naming convention of `README_<language>.md`, where `<language>` is the language code (e.g., `README_pt-BR.md` for Brazilian Portuguese), and open a pull request to the `main` branch with your changes.
-- For translations of the ReZygisk WebUI, you should first contribute to our [Crowdin](https://crowdin.com/project/rezygisk). Once approved retrieve the `.json` file from there and open a pull request with your changes -- adding the `.json` file to the `webroot/lang` folder and your credits to the `TRANSLATOR.md` file, in alphabetic order.
+After rebooting, check the module description in the root manager. The monitor and ReZygisk 64-bit status should be reported as running. No 32-bit injection process is installed or started.
 
 ## Support
 
@@ -71,8 +64,8 @@ For any question related to ReZygisk or other PerformanC projects, feel free to 
 
 ## Contribution
 
-It is mandatory to follow PerformanC's [Contribution Guidelines](https://github.com/PerformanC/contributing) to contribute to ReZygisk. Following its Security Policy, Code of Conduct, and syntax standard.
+It is mandatory to follow PerformanC's [Contribution Guidelines](https://github.com/PerformanC/contributing).
 
 ## License
 
-ReZygisk is licensed under [AGPL 3.0](./LICENSE). You can read more about it on [Open Source Initiative](https://opensource.org/licenses/AGPL-3.0).
+ReZygisk is licensed under [AGPL 3.0](./LICENSE). You can read more about it at [Open Source Initiative](https://opensource.org/licenses/AGPL-3.0).

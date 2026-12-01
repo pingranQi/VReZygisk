@@ -12,7 +12,7 @@ ZIP_NAME = $(MODULE_NAME)-$(VER_NAME)-$(VER_CODE)-$(COMMIT_HASH)-$(BUILD_TYPE).z
 ZIP_FILE = $(ZIP_DIR)/$(ZIP_NAME)
 
 ifeq ($(TERMUX_VERSION),)
-	ADB_CMD := adb push $(ZIP_FILE) /data/local/tmp && adb shell 
+	ADB_CMD := adb push $(ZIP_FILE) /data/local/tmp && adb shell
 	INSTALL_PATH := /data/local/tmp/$(ZIP_NAME)
 	REBOOT_CMD := adb reboot
 else
@@ -32,7 +32,6 @@ ZYGISKD_INPUTS = common.mk zygiskd/Makefile \
 
 MODULE_INPUTS = scripts/sign.py \
         $(shell find module/src -type f | sort) \
-        $(shell find webroot -type f | sort) \
         $(wildcard module/private_key module/public_key)
 
 .PHONY: debug release build clean                                         \
@@ -61,15 +60,13 @@ $(ZYGISKD_DONE): $(ZYGISKD_INPUTS)
 	@touch $@
 
 $(MODULE_DONE): $(LOADER_DONE) $(ZYGISKD_DONE) $(MODULE_INPUTS)
-
 	@rm -rf $(MODULE_OUT)
 	@mkdir -p $(MODULE_OUT)/META-INF/com/google/android
 
 	@echo "Copying META-INF files..."
-	@cp module/src/META-INF/com/google/android/update-binary  \
+	@cp module/src/META-INF/com/google/android/update-binary \
 	   module/src/META-INF/com/google/android/updater-script \
 	   $(MODULE_OUT)/META-INF/com/google/android/
-
 
 	@echo "Copying module files..."
 	@cp module/src/verify.sh module/src/sepolicy.rule module/src/rezygisk.sh $(MODULE_OUT)/
@@ -91,16 +88,11 @@ $(MODULE_DONE): $(LOADER_DONE) $(ZYGISKD_DONE) $(MODULE_INPUTS)
 		    module/src/$$script > $(MODULE_OUT)/$$script;                   \
 	done
 
-	@echo "Copying binaries..."
-	@for arch in $(ARCHS); do                                                                                  \
-		mkdir -p $(MODULE_OUT)/bin/$$arch $(MODULE_OUT)/lib/$$arch;                                            \
-		cp $(OBJ_DIR)/zygiskd/$$arch/zygiskd $(MODULE_OUT)/bin/$$arch/zygiskd;                                 \
-		cp $(OBJ_DIR)/loader/$$arch/stripped/libzygisk.so $(MODULE_OUT)/lib/$$arch/libzygisk.so;               \
-		cp $(OBJ_DIR)/loader/$$arch/stripped/libzygisk_ptrace.so $(MODULE_OUT)/lib/$$arch/libzygisk_ptrace.so; \
-	done
-
-	@echo "Copying webroot..."
-	@cp -r webroot $(MODULE_OUT)/webroot
+	@echo "Copying ARM64 binaries..."
+	@mkdir -p $(MODULE_OUT)/bin/arm64-v8a $(MODULE_OUT)/lib/arm64-v8a
+	@cp $(OBJ_DIR)/zygiskd/arm64-v8a/zygiskd $(MODULE_OUT)/bin/arm64-v8a/zygiskd
+	@cp $(OBJ_DIR)/loader/arm64-v8a/stripped/libzygisk.so $(MODULE_OUT)/lib/arm64-v8a/libzygisk.so
+	@cp $(OBJ_DIR)/loader/arm64-v8a/stripped/libzygisk_ptrace.so $(MODULE_OUT)/lib/arm64-v8a/libzygisk_ptrace.so
 
 	@if [ -f module/private_key ]; then                                             \
 		echo "Signing module...";                                                   \
