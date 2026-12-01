@@ -23,7 +23,7 @@ int main(int argc, char **argv) {
 
       long pid = strtol(argv[2], 0, 0);
       if (pid <= 0 || pid > INT_MAX || !is_arm64_process((pid_t)pid)) {
-        fprintf(stderr, "[ReZygisk] Refusing non-ARM64 target PID: %s\\n", argv[2]);
+        fprintf(stderr, "[ReZygisk] Refusing non-ARM64 target PID: %s\n", argv[2]);
         return 2;
       }
 
