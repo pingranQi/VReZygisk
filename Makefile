@@ -89,10 +89,10 @@ $(MODULE_DONE): $(LOADER_DONE) $(ZYGISKD_DONE) $(MODULE_INPUTS)
 	@cp module/src/verify.sh module/src/rezygisk.sh $(MODULE_OUT)/
 	@if [ "$(ROOT_IMPL)" = "ksu" ]; then sed -e '/^allow zygote su /d' module/src/sepolicy.rule > $(MODULE_OUT)/sepolicy.rule; else sed -e '/^allow zygote ksu /d' module/src/sepolicy.rule > $(MODULE_OUT)/sepolicy.rule; fi
 	@if [ "$(ROOT_IMPL)" = "ksu" ]; then cp module/src/late-load.sh $(MODULE_OUT)/; fi
-	@sed -e 's/${moduleId}/$(MODULE_ID)/g' \
-	    -e 's/${moduleName}/$(MODULE_NAME) ($(FLAVOR_NAME))/g' \
-	    -e 's/${versionName}/$(VER_NAME) ($(VER_CODE)-$(COMMIT_HASH)-$(BUILD_TYPE))/g' \
-	    -e 's/${versionCode}/$(VER_CODE)/g' \
+	@sed -e 's/$${moduleId}/$(MODULE_ID)/g' \
+	    -e 's/$${moduleName}/$(MODULE_NAME) ($(FLAVOR_NAME))/g' \
+	    -e 's/$${versionName}/$(VER_NAME) ($(VER_CODE)-$(COMMIT_HASH)-$(BUILD_TYPE))/g' \
+	    -e 's/$${versionCode}/$(VER_CODE)/g' \
 	    module/src/module.prop > $(MODULE_OUT)/module.prop
 	@if [ "$(ROOT_IMPL)" != "ksu" ]; then sed -i '/^managedFeatures=/d' $(MODULE_OUT)/module.prop; fi
 	@for script in customize.sh post-fs-data.sh service.sh uninstall.sh; do \
