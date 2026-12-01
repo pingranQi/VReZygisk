@@ -53,6 +53,20 @@ Flash the ZIP using KernelSU, APatch or Magisk. Check the installation log for e
 
 After rebooting, check the module description in the root manager. The monitor and ReZygisk 64-bit status should be reported as running. No 32-bit Zygote, app_process32, or Tango translator injection is started.
 
+## Late load
+
+KernelSU LKM late-load is supported through `/data/adb/late-load.d/rezygisk.sh`. This entry reuses the normal monitor bootstrap because KernelSU may be injected after the `post-fs-data` stage has already passed.
+
+When the monitor starts late, it first seizes init and then restarts the oldest ARM64 `app_process64` service that is a direct child of init. Init respawns it, allowing the existing fork/exec injection path to catch a fresh Zygote. This causes one Zygote/system_server restart during late-load activation. Normal boot is unchanged because no existing Zygote is present when the monitor starts.
+
+The stage is installed only for KernelSU. APatch and Magisk do not receive this KernelSU-specific hook.
+
+## Module list and logging
+
+The root-manager module description displays the Zygisk module IDs reported by the 64-bit daemon, alongside the live monitor/injection status.
+
+Native logging follows a debug/release split: debug builds retain detailed logcat diagnostics; release builds compile all native log levels out. The module card and `/data/adb/rezygisk/state.json` remain the runtime status surfaces.
+
 ## Support
 
 For any question related to ReZygisk or other PerformanC projects, feel free to join any of the following channels below:
