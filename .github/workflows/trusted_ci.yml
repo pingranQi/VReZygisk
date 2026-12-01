@@ -27,7 +27,10 @@ jobs:
           fi
 
       - name: Setup NDK_PATH
-        run: echo "NDK_PATH=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV
+        run: |
+          echo "NDK_PATH=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV
+          actual=$(grep '^Pkg.Revision' "$ANDROID_NDK_LATEST_HOME/source.properties" | cut -d= -f2 | tr -d ' ')
+          test "$actual" = "30.0.16248370" || { echo "Expected Android NDK 30.0.16248370, found $actual"; exit 1; }
 
       - name: Build
         run: |
