@@ -899,6 +899,22 @@ void sigchld_listener_stop() {
 static char pre_section[1024];
 static char post_section[1024];
 
+/*
+ * Preserve module.prop syntax when copying property lines. append_text()
+ * intentionally replaces control characters with spaces for UI text, but
+ * doing that here collapses every property into one line and makes root
+ * managers parse the remaining keys as part of description.
+ */
+static void append_prop_text(char *dst, size_t cap, const char *src) {
+  size_t used = strlen(dst);
+  if (used >= cap - 1) return;
+
+  size_t remaining = cap - used - 1;
+  size_t len = strnlen(src, remaining);
+  memcpy(dst + used, src, len);
+  dst[used + len] = '\0';
+}
+
 static void append_text(char *dst, size_t cap, const char *src) {
   size_t used = strlen(dst);
   if (used >= cap - 1) return;
@@ -1091,15 +1107,15 @@ static bool prepare_environment() {
   char line[1024];
   while (fgets(line, sizeof(line), orig_prop) != NULL) {
     if (strncmp(line, "description=", strlen("description=")) == 0) {
-      append_text(pre_section, sizeof(pre_section), "description=");
-      append_text(post_section, sizeof(post_section), line + strlen("description="));
+      append_prop_text(pre_section, sizeof(pre_section), "description=");
+      append_prop_text(post_section, sizeof(post_section), line + strlen("description="));
       after_description = true;
 
       continue;
     }
 
-    if (after_description) append_text(post_section, sizeof(post_section), line);
-    else append_text(pre_section, sizeof(pre_section), line);
+    if (after_description) append_prop_text(post_section, sizeof(post_section), line);
+    else append_prop_text(pre_section, sizeof(pre_section), line);
   }
 
   fclose(orig_prop);
