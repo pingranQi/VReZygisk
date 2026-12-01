@@ -1095,7 +1095,7 @@ static bool update_status(const char *message) {
 }
 
 static bool prepare_environment() {
-  FILE *orig_prop = fopen("/data/adb/modules/rezygisk/module.prop", "r");
+  /* Always parse the immutable installer snapshot, never the live file.\n   * The live description already contains monitor status and would otherwise\n   * be decorated again every time the monitor process restarts. */\n  FILE *orig_prop = fopen("/data/adb/modules/rezygisk/module.prop.bak", "r");
   if (orig_prop == NULL) {
     PLOGE("failed to open orig prop");
 
