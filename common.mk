@@ -1,8 +1,8 @@
 ROOT_DIR ?= .
 BUILD_TYPE ?= debug
 API_LEVEL ?= 25
-ARCHS ?= arm64-v8a
-ARCH ?= arm64-v8a
+override ARCHS := arm64-v8a
+override ARCH := arm64-v8a
 
 VER_NAME ?= v1.0.0
 VER_CODE ?= $(shell git -C "$(ROOT_DIR)" rev-list HEAD --count 2>/dev/null || echo 1)
