@@ -35,6 +35,8 @@ jobs:
           for zipfile in build/${{ matrix.root_impl }}/out/*-release.zip build/${{ matrix.root_impl }}/out/*-debug.zip; do
             test -f "$zipfile"
             unzip -tq "$zipfile"
+            description=$(unzip -p "$zipfile" module.prop | grep "^description=" | cut -d= -f2-)
+            test -n "$description" || { echo "module.prop description is empty: $zipfile"; exit 1; }
             listing=$(unzip -Z1 "$zipfile")
             grep -qx 'bin/arm64-v8a/zygiskd' <<< "$listing"
             grep -qx 'lib/arm64-v8a/libzygisk.so' <<< "$listing"
