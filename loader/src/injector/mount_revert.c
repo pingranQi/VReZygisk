@@ -170,6 +170,10 @@ bool revert_root_mounts_here(void) {
         starts_with(source, "/dev/block/loop")) {
       ksu_loop_source = strdup(source);
       free(copy);
+      if (!ksu_loop_source) {
+        PLOGE("mount revert: copy KSU loop source");
+        parsed_all = false;
+      }
       break;
     }
     free(copy);
