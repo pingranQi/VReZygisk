@@ -91,7 +91,7 @@ static int parse_mount_line(char *line, struct mount_entry *entry) {
   if (field == NULL) return 0;
   char *endp = NULL;
   unsigned long id = strtoul(field, &endp, 10);
-  if (endp == field || *endp != '\0' || id == 0 || id > UINT32_MAX) return false;
+  if (endp == field || *endp != '\0' || id == 0 || id > UINT32_MAX) return 0;
 
   /* mountinfo fields: id parent major:minor root mountpoint options ... */
   char *root = NULL;
