@@ -1334,9 +1334,14 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   /* Modules run after isolation, so their mount changes stay process-local. */
   rz_run_modules_pre(ctx);
 
-  /* A module can request the same behavior for a non-denylisted process. */
-  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT) && !apply_mount_revert(ctx))
-    LOGW("Could not apply requested mount revert for [%s]", ctx->process);
+  /*
+   * A module-requested clean namespace is handled after its pre callback.
+   * Keep the existing setns path here: callbacks may have mounted resources
+   * while this process still shared the zygote namespace.
+   */
+  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT) &&
+      !update_mnt_ns(Clean, false))
+    LOGW("Could not apply module-requested clean mount namespace for [%s]", ctx->process);
 }
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
