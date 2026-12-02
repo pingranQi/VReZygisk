@@ -1210,11 +1210,13 @@ static void rz_run_modules_post(struct zygisk_context *ctx) {
  * retain the original mount tree; failures use the daemon's cached clean ns.
  */
 static bool apply_mount_revert(struct zygisk_context *ctx) {
-  bool app_zygote = ctx->process != NULL && strstr(ctx->process, "app_zygote") != NULL;
+  size_t process_len = ctx->process != NULL ? strlen(ctx->process) : 0;
+  bool child_zygote = process_len >= sizeof("_zygote") - 1 &&
+      strcmp(ctx->process + process_len - (sizeof("_zygote") - 1), "_zygote") == 0;
   bool webview_zygote = ctx->process != NULL && strcmp(ctx->process, "webview_zygote") == 0;
 
   /* Child zygotes pass their namespace to descendants; use the stable clean ns. */
-  if (!revert_mode_enabled() || app_zygote || webview_zygote) {
+  if (!revert_mode_enabled() || child_zygote || webview_zygote) {
     LOGD("Using clean mount namespace for [%s]", ctx->process ? ctx->process : "unknown");
     return update_mnt_ns(Clean, false);
   }

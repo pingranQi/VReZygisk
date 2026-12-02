@@ -1,5 +1,4 @@
 #include <errno.h>
-#include <limits.h>
 #include <mntent.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -19,66 +18,40 @@
 #define MODULE_MOUNT_DIR "/data/adb/modules"
 #define MODULE_MOUNT_ROOT "/adb/modules"
 #define PRODUCT_MOUNT "/product"
-#define MOUNT_FIELD_MAX 4096
+#define MOUNT_FIELD_SIZE 4096
+#define MOUNT_TYPE_SIZE 128
 
-struct mount_entry {
+struct mount_target {
   unsigned int id;
-  char *root;
-  char *target;
-  char *source;
+  char *path;
 };
 
-struct mount_list {
-  struct mount_entry *items;
+struct mount_targets {
+  struct mount_target *items;
   size_t count;
   size_t capacity;
 };
 
-static void mount_list_free(struct mount_list *list) {
-  for (size_t i = 0; i < list->count; ++i) {
-    free(list->items[i].root);
-    free(list->items[i].target);
-    free(list->items[i].source);
-  }
+static void mount_targets_free(struct mount_targets *list) {
+  for (size_t i = 0; i < list->count; ++i) free(list->items[i].path);
   free(list->items);
   memset(list, 0, sizeof(*list));
 }
 
-static bool mount_list_reserve(struct mount_list *list, size_t wanted) {
-  if (wanted <= list->capacity) return true;
-
-  size_t capacity = list->capacity ? list->capacity * 2 : 16;
-  if (capacity < wanted) capacity = wanted;
-  if (capacity > SIZE_MAX / sizeof(*list->items)) return false;
-
-  struct mount_entry *grown = realloc(list->items, capacity * sizeof(*list->items));
-  if (grown == NULL) return false;
-
-  list->items = grown;
-  list->capacity = capacity;
-  return true;
-}
-
-/* Decode procfs mountinfo's octal escapes before comparing mount paths. */
-static void decode_mount_field(char *field) {
-  char *readp = field;
-  char *writep = field;
-
-  while (*readp != '\0') {
-    if (readp[0] == '\\' &&
-        readp[1] >= '0' && readp[1] <= '7' &&
-        readp[2] >= '0' && readp[2] <= '7' &&
-        readp[3] >= '0' && readp[3] <= '7') {
-      unsigned int value = (unsigned int)(readp[1] - '0') * 64U +
-                           (unsigned int)(readp[2] - '0') * 8U +
-                           (unsigned int)(readp[3] - '0');
-      *writep++ = (char)value;
-      readp += 4;
-    } else {
-      *writep++ = *readp++;
-    }
+static bool mount_targets_push(struct mount_targets *list, unsigned int id, const char *path) {
+  if (list->count == list->capacity) {
+    size_t next = list->capacity ? list->capacity * 2 : 16;
+    if (next < list->capacity || next > SIZE_MAX / sizeof(*list->items)) return false;
+    struct mount_target *grown = realloc(list->items, next * sizeof(*list->items));
+    if (grown == NULL) return false;
+    list->items = grown;
+    list->capacity = next;
   }
-  *writep = '\0';
+
+  char *copy = strdup(path);
+  if (copy == NULL) return false;
+  list->items[list->count++] = (struct mount_target){ .id = id, .path = copy };
+  return true;
 }
 
 static bool path_at_or_below(const char *path, const char *prefix) {
@@ -87,135 +60,51 @@ static bool path_at_or_below(const char *path, const char *prefix) {
          (path[length] == '\0' || path[length] == '/');
 }
 
-/* 1 = parsed, 0 = malformed, -1 = allocation failure. */
-static int parse_mount_line(char *line, struct mount_entry *entry) {
-  char *separator = strstr(line, " - ");
-  if (separator == NULL) return 0;
-  *separator = '\0';
-
-  char *save = NULL;
-  char *field = strtok_r(line, " ", &save);
-  if (field == NULL) return 0;
-
-  char *end = NULL;
-  unsigned long id = strtoul(field, &end, 10);
-  if (end == field || *end != '\0' || id == 0 || id > UINT_MAX) return 0;
-
-  /* mountinfo: id parent major:minor root mountpoint ... */
-  char *root = NULL;
-  char *target = NULL;
-  for (unsigned int index = 1; index <= 4; ++index) {
-    field = strtok_r(NULL, " ", &save);
-    if (field == NULL) return 0;
-    if (index == 3) root = field;
-    if (index == 4) target = field;
-  }
-
-  char *post_save = NULL;
-  char *fs_type = strtok_r(separator + 3, " ", &post_save);
-  char *source = strtok_r(NULL, " ", &post_save);
-  if (fs_type == NULL || source == NULL) return 0;
-  (void)fs_type;
-
-  entry->id = (unsigned int)id;
-  entry->root = strdup(root);
-  entry->target = strdup(target);
-  entry->source = strdup(source);
-  if (entry->root == NULL || entry->target == NULL || entry->source == NULL) {
-    free(entry->root);
-    free(entry->target);
-    free(entry->source);
-    memset(entry, 0, sizeof(*entry));
-    return -1;
-  }
-
-  decode_mount_field(entry->root);
-  decode_mount_field(entry->target);
-  decode_mount_field(entry->source);
-  return 1;
-}
-
-static bool read_mount_list(struct mount_list *list) {
-  FILE *file = fopen("/proc/self/mountinfo", "re");
-  if (file == NULL) {
-    PLOGE("open /proc/self/mountinfo");
-    return false;
-  }
-
-  char *line = NULL;
-  size_t line_capacity = 0;
-  bool ok = true;
-
-  while (getline(&line, &line_capacity, file) != -1) {
-    struct mount_entry entry = { 0 };
-    int parsed = parse_mount_line(line, &entry);
-    if (parsed <= 0) {
-      LOGE("Malformed mountinfo line or allocation failure");
-      ok = false;
-      break;
-    }
-
-    if (!mount_list_reserve(list, list->count + 1)) {
-      free(entry.root);
-      free(entry.target);
-      free(entry.source);
-      LOGE("Failed to grow mountinfo list");
-      ok = false;
-      break;
-    }
-
-    list->items[list->count++] = entry;
-  }
-
-  if (ferror(file)) {
-    PLOGE("read /proc/self/mountinfo");
-    ok = false;
-  }
-
-  free(line);
-  fclose(file);
-  return ok && list->count > 0;
-}
-
-static const char *find_kernelsu_loop_source(const struct mount_list *list,
-                                             uint32_t flags) {
-  if ((flags & PROCESS_ROOT_IS_KSU) == 0) return NULL;
-
-  for (size_t i = 0; i < list->count; ++i) {
-    const struct mount_entry *entry = &list->items[i];
-    if (strcmp(entry->target, MODULE_MOUNT_DIR) == 0 &&
-        strncmp(entry->source, "/dev/block/loop", sizeof("/dev/block/loop") - 1) == 0)
-      return entry->source;
-  }
-  return NULL;
-}
-
 static bool root_source_matches(uint32_t flags, const char *source) {
-  if ((flags & PROCESS_ROOT_IS_KSU) && strcmp(source, "KSU") == 0)
-    return true;
   if ((flags & PROCESS_ROOT_IS_APATCH) &&
       (strcmp(source, "APatch") == 0 || strcmp(source, "kpatch") == 0))
+    return true;
+  if ((flags & PROCESS_ROOT_IS_KERNELSU) && strcmp(source, "KSU") == 0)
     return true;
   if ((flags & PROCESS_ROOT_IS_MAGISK) && strcmp(source, "magisk") == 0)
     return true;
   return false;
 }
 
-static bool is_root_trace(const struct mount_entry *entry,
-                          const char *loop_source, uint32_t flags) {
-  if (path_at_or_below(entry->root, MODULE_MOUNT_ROOT) ||
-      path_at_or_below(entry->target, MODULE_MOUNT_DIR) ||
-      root_source_matches(flags, entry->source))
-    return true;
-
-  return loop_source != NULL && strcmp(entry->source, loop_source) == 0;
-}
-
 static int compare_mount_id_desc(const void *left, const void *right) {
-  const struct mount_entry *a = left;
-  const struct mount_entry *b = right;
+  const struct mount_target *a = left;
+  const struct mount_target *b = right;
   if (a->id == b->id) return 0;
   return a->id > b->id ? -1 : 1;
+}
+
+/*
+ * Parse mountinfo's fixed fields on both sides of " - ". The mount id is used
+ * to detach stacked mounts from top to bottom; source/root/target are not
+ * inferred from path names alone.
+ */
+static bool parse_mount_line(char *line, unsigned int *id,
+                             char *root, char *target, char *source) {
+  char *separator = strstr(line, " - ");
+  if (separator == NULL) return false;
+  *separator = '\0';
+
+  if (sscanf(line, "%u %*u %*u:%*u %4095s %4095s", id, root, target) != 3)
+    return false;
+
+  char fs_type[MOUNT_TYPE_SIZE];
+  return sscanf(separator + 3, "%127s %4095s", fs_type, source) == 2;
+}
+
+static bool mount_has_root_trace(const char *root, const char *target,
+                                 const char *source, const char *loop_source,
+                                 uint32_t flags) {
+  if (path_at_or_below(root, MODULE_MOUNT_ROOT) ||
+      path_at_or_below(target, MODULE_MOUNT_DIR) ||
+      root_source_matches(flags, source))
+    return true;
+
+  return loop_source != NULL && strcmp(source, loop_source) == 0;
 }
 
 bool revert_mode_enabled(void) {
@@ -230,74 +119,97 @@ bool revert_mode_enabled(void) {
 }
 
 bool revert_root_traces_here(uint32_t info_flags) {
-  /*
-   * unshare(CLONE_NEWNS) creates a process-local mount tree. Make it recursively
-   * private as well: shared-subtree propagation must never reach the zygote.
-   */
-  if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) == -1) {
-    PLOGE("make process mount tree private");
+  FILE *file = fopen("/proc/self/mountinfo", "re");
+  if (file == NULL) {
+    PLOGE("open /proc/self/mountinfo");
     return false;
   }
 
-  struct mount_list all = { 0 };
-  if (!read_mount_list(&all)) {
-    LOGE("Could not read a complete mountinfo snapshot");
-    mount_list_free(&all);
-    return false;
-  }
+  struct mount_targets traces = { 0 };
+  char *line = NULL;
+  size_t line_capacity = 0;
+  size_t valid_lines = 0;
+  bool parsed = true;
+  char loop_source[MOUNT_FIELD_SIZE] = { 0 };
 
-  const char *loop_source = find_kernelsu_loop_source(&all, info_flags);
-  struct mount_list traces = { 0 };
-  bool complete = true;
+  /* First pass: identify the KernelSU module loop device, if present. */
+  while (getline(&line, &line_capacity, file) != -1) {
+    unsigned int id = 0;
+    char root[MOUNT_FIELD_SIZE] = { 0 };
+    char target[MOUNT_FIELD_SIZE] = { 0 };
+    char source[MOUNT_FIELD_SIZE] = { 0 };
+    if (!parse_mount_line(line, &id, root, target, source)) continue;
+    valid_lines++;
 
-  for (size_t i = 0; i < all.count; ++i) {
-    if (!is_root_trace(&all.items[i], loop_source, info_flags)) continue;
-
-    if (!mount_list_reserve(&traces, traces.count + 1)) {
-      LOGE("Failed to allocate root mount trace list");
-      complete = false;
+    if ((info_flags & PROCESS_ROOT_IS_KERNELSU) &&
+        strcmp(target, MODULE_MOUNT_DIR) == 0 &&
+        strncmp(source, "/dev/block/loop", strlen("/dev/block/loop")) == 0) {
+      strlcpy(loop_source, source, sizeof(loop_source));
       break;
     }
-
-    traces.items[traces.count++] = all.items[i];
-    all.items[i].root = NULL;
-    all.items[i].target = NULL;
-    all.items[i].source = NULL;
   }
 
-  mount_list_free(&all);
-  if (!complete) {
-    mount_list_free(&traces);
+  if (ferror(file)) parsed = false;
+  if (fseeko(file, 0, SEEK_SET) != 0) parsed = false;
+
+  /* Second pass: collect all traces before changing the mount tree. */
+  if (parsed) {
+    while (getline(&line, &line_capacity, file) != -1) {
+      unsigned int id = 0;
+      char root[MOUNT_FIELD_SIZE] = { 0 };
+      char target[MOUNT_FIELD_SIZE] = { 0 };
+      char source[MOUNT_FIELD_SIZE] = { 0 };
+      if (!parse_mount_line(line, &id, root, target, source)) continue;
+
+      if (!mount_has_root_trace(root, target, source,
+                                loop_source[0] ? loop_source : NULL, info_flags))
+        continue;
+
+      if (!mount_targets_push(&traces, id, target)) {
+        PLOGE("allocate root mount trace list");
+        parsed = false;
+        break;
+      }
+    }
+  }
+
+  if (ferror(file)) parsed = false;
+  free(line);
+  fclose(file);
+
+  if (!parsed || valid_lines == 0) {
+    LOGE("Could not parse the process mount table safely");
+    mount_targets_free(&traces);
     return false;
   }
 
-  /* /product may carry zygote framework/provider resources; use clean-ns fallback. */
+  /* A /product root overlay can contain zygote resources; do not detach it. */
   for (size_t i = 0; i < traces.count; ++i) {
-    if (strcmp(traces.items[i].target, PRODUCT_MOUNT) == 0) {
+    if (strcmp(traces.items[i].path, PRODUCT_MOUNT) == 0) {
       LOGW("Refusing in-place revert because /product is a root trace");
-      mount_list_free(&traces);
+      mount_targets_free(&traces);
       return false;
     }
   }
 
   qsort(traces.items, traces.count, sizeof(*traces.items), compare_mount_id_desc);
 
+  bool complete = true;
   for (size_t i = 0; i < traces.count; ++i) {
-    const struct mount_entry *entry = &traces.items[i];
-    if (umount2(entry->target, MNT_DETACH) == -1) {
-      LOGW("Detach %s (mount id %u) failed: %s",
-           entry->target, entry->id, strerror(errno));
-      complete = false;
-      break;
+    if (umount2(traces.items[i].path, MNT_DETACH) == 0) {
+      LOGD("Detached root mount %s (id=%u)", traces.items[i].path, traces.items[i].id);
+      continue;
     }
-    LOGD("Detached root mount %s (id=%u)", entry->target, entry->id);
+
+    PLOGW("detach root mount %s (id=%u)", traces.items[i].path, traces.items[i].id);
+    complete = false;
   }
 
-  mount_list_free(&traces);
+  mount_targets_free(&traces);
   return complete;
 }
 
-/* Refill bionic's per-process static getmntent buffer from the restored view. */
+/* Refresh bionic's one-entry getmntent buffer after the namespace is clean. */
 bool refresh_mount_line(void) {
   FILE *mounts = setmntent("/proc/self/mounts", "r");
   if (mounts == NULL) {
