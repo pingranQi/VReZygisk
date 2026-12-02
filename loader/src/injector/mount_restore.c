@@ -61,9 +61,11 @@ static char *decode_mount_field(const char *value) {
 }
 
 static bool path_prefix(const char *path, const char *prefix) {
-  size_t length = strlen(prefix);
-  return strncmp(path, prefix, length) == 0 &&
-         (path[length] == '\0' || path[length] == '/');
+  size_t path_length = strlen(path);
+  size_t prefix_length = strlen(prefix);
+  return path_length >= prefix_length &&
+         memcmp(path, prefix, prefix_length) == 0 &&
+         (path_length == prefix_length || path[prefix_length] == '/');
 }
 
 static bool contains_root_path(const char *value) {
@@ -163,6 +165,8 @@ static bool is_selected_mount(const struct mount_entry *entry,
                               const char *ksu_loop_source) {
   if (strcmp(entry->source, source_name) == 0) return true;
   if (is_magisk && strcmp(entry->source, "worker") == 0) return true;
+  if (strcmp(entry->source, "YukiZygisk") == 0) return true;
+  if (!is_magisk && strcmp(entry->source, "YukiSU") == 0) return true;
   if (ksu_loop_source && strcmp(entry->source, ksu_loop_source) == 0) return true;
 
   if (path_prefix(entry->root, "/adb/modules")) return true;
@@ -194,7 +198,7 @@ bool restore_mounts_only(uint32_t info_flags) {
     return false;
   }
 
-  FILE *file = fopen("/proc/self/mountinfo", "re");
+  FILE *file = fopen("/proc/self/mountinfo", "r");
   if (!file) {
     PLOGE("mount restore: open /proc/self/mountinfo");
     return false;
