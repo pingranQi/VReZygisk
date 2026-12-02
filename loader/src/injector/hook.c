@@ -1210,22 +1210,6 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   }
 
   ctx->info_flags = rezygiskd_get_process_flags(uid, ctx->process);
-  /* INFO: To ensure we are really using a clean mount namespace, we use
-              the first process it as reference for clean mount namespace,
-              before it even does something, so that it will be clean yet
-              with expected mounts.
-
-           To avoid duplication, we will bypass this update_mnt_ns if we
-             are going to execute it later, as the app will be in the
-             denylist.
-  */
-  if ((ctx->info_flags & PROCESS_IS_FIRST_STARTED) == PROCESS_IS_FIRST_STARTED &&
-      (ctx->info_flags & PROCESS_ON_DENYLIST) == 0 &&
-      (ctx->info_flags & PROCESS_IS_MANAGER) == 0
-  ) {
-    update_mnt_ns(Clean, true);
-  }
-
   if ((ctx->info_flags & PROCESS_IS_MANAGER) == PROCESS_IS_MANAGER) {
     LOGD("Manager process detected. Notifying that Zygisk has been enabled.");
 
@@ -1258,24 +1242,18 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
   if (in_denylist) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
-    update_mnt_ns(Clean, false);
+    if (!restore_root_mounts(ctx->info_flags))
+      LOGW("Failed to restore root mounts in the private app namespace");
   }
 
-  /* INFO: Executed after setns to ensure a module can update the mounts of an
-              application without worrying about it being overwritten by setns.
-  */
+  /* Let module callbacks run after denylisted mount restoration. */
   rz_run_modules_pre(ctx);
 
-  /* INFO: The modules may request that although the process is NOT in
-              the DenyList, it has its mount namespace switched to the clean
-              one.
+  /* A module may request FORCE_DENYLIST_UNMOUNT for a non-denylisted process. */
+  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT) &&
+      !restore_root_mounts(ctx->info_flags))
+    LOGW("Module-requested mount restoration was incomplete");
 
-              So to ensure this behavior happens, we must also check after the
-              modules are loaded and executed, so that the modules can have
-              the chance to request it.
-  */
-  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
-    update_mnt_ns(Clean, false);
 }
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
