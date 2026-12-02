@@ -278,7 +278,8 @@ bool revert_root_traces_here(uint32_t info_flags) {
     }
   }
 
-  qsort(traces.items, traces.count, sizeof(*traces.items), compare_mount_id_desc);
+  if (traces.count > 1)
+    qsort(traces.items, traces.count, sizeof(*traces.items), compare_mount_id_desc);
 
   for (size_t i = 0; i < traces.count; ++i) {
     const struct mount_entry *entry = &traces.items[i];
