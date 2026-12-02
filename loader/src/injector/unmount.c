@@ -4,107 +4,284 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+
 #include <mntent.h>
 #include <sys/mount.h>
+
 #include "logging.h"
 #include "unmount.h"
 
-#define FIELD_MAX 4096
-#define TYPE_MAX 128
+#define MOUNT_FIELD_MAX 4096
+#define MOUNT_TYPE_MAX 128
 #define MODULE_TARGET "/data/adb/modules"
 #define MODULE_ROOT "/adb/modules"
 #define PRODUCT_MOUNT "/product"
-#define LOOP_PREFIX "/dev/block/loop"
+#define LOOP_SOURCE_PREFIX "/dev/block/loop"
 
-struct mount_entry { unsigned int id; char *root, *target, *source; };
-struct mount_table { struct mount_entry *items; size_t count, capacity; };
+struct mount_entry {
+  unsigned int id;
+  char *root;
+  char *target;
+  char *source;
+};
 
-static void table_free(struct mount_table *t) {
-  for (size_t i=0;i<t->count;i++) { free(t->items[i].root); free(t->items[i].target); free(t->items[i].source); }
-  free(t->items); memset(t,0,sizeof(*t));
-}
-static bool reserve(struct mount_table *t,size_t n) {
-  if(n<=t->capacity)return true;
-  if(n>SIZE_MAX/sizeof(*t->items))return false;
-  size_t cap=t->capacity?t->capacity*2:16; if(cap<n)cap=n;
-  if(cap>SIZE_MAX/sizeof(*t->items))return false;
-  void *p=realloc(t->items,cap*sizeof(*t->items)); if(!p)return false;
-  t->items=p;t->capacity=cap;return true;
-}
-static void decode_field(char *s) {
-  char *r=s,*w=s;
-  while(*r) {
-    if(r[0]=='\\'&&r[1]>='0'&&r[1]<='7'&&r[2]>='0'&&r[2]<='7'&&r[3]>='0'&&r[3]<='7') {
-      *w++=(char)(((r[1]-'0')<<6)|((r[2]-'0')<<3)|(r[3]-'0'));r+=4;
-    } else *w++=*r++;
+struct mount_table {
+  struct mount_entry *items;
+  size_t count;
+  size_t capacity;
+};
+
+static void mount_table_free(struct mount_table *table) {
+  for (size_t i = 0; i < table->count; ++i) {
+    free(table->items[i].root);
+    free(table->items[i].target);
+    free(table->items[i].source);
   }
-  *w='\0';
+
+  free(table->items);
+  memset(table, 0, sizeof(*table));
 }
-static bool parse_line(char *line,struct mount_entry *out) {
-  char *sep=strstr(line," - "); if(!sep)return false;*sep='\0';
-  char root[FIELD_MAX]={0},target[FIELD_MAX]={0},source[FIELD_MAX]={0},type[TYPE_MAX]={0};
-  unsigned int id=0;
-  if(sscanf(line,"%u %*u %*u:%*u %4095s %4095s",&id,root,target)!=3 ||
-     sscanf(sep+3,"%127s %4095s",type,source)!=2)return false;
-  if(strlen(root)==FIELD_MAX-1||strlen(target)==FIELD_MAX-1||strlen(source)==FIELD_MAX-1)return false;
-  decode_field(root);decode_field(target);decode_field(source);
-  out->id=id;out->root=strdup(root);out->target=strdup(target);out->source=strdup(source);
-  if(!out->root||!out->target||!out->source) {
-    free(out->root);free(out->target);free(out->source);memset(out,0,sizeof(*out));return false;
-  }
+
+static bool mount_table_reserve(struct mount_table *table, size_t wanted) {
+  if (wanted <= table->capacity) return true;
+  if (wanted > SIZE_MAX / sizeof(*table->items)) return false;
+
+  size_t capacity = table->capacity ? table->capacity * 2 : 16;
+  if (capacity < wanted) capacity = wanted;
+  if (capacity > SIZE_MAX / sizeof(*table->items)) return false;
+
+  struct mount_entry *items = realloc(table->items, capacity * sizeof(*items));
+  if (!items) return false;
+
+  table->items = items;
+  table->capacity = capacity;
   return true;
 }
-static bool read_mountinfo(struct mount_table *t) {
-  FILE *f=fopen("/proc/self/mountinfo","re");if(!f){PLOGE("open mountinfo");return false;}
-  char *line=NULL;size_t cap=0;bool ok=true;
-  while(getline(&line,&cap,f)>=0) {
-    char *nl=strchr(line,'\n');if(nl)*nl='\0';
-    if(!reserve(t,t->count+1)){LOGE("mount restore: allocation failed");ok=false;break;}
-    struct mount_entry e={0};
-    if(!parse_line(line,&e)){LOGE("mount restore: malformed mountinfo entry");ok=false;break;}
-    t->items[t->count++]=e;
+
+/* Decode the octal escapes used by mountinfo for whitespace and backslashes. */
+static void decode_mount_field(char *field) {
+  char *read = field;
+  char *write = field;
+
+  while (*read) {
+    if (read[0] == '\\' && read[1] >= '0' && read[1] <= '7' &&
+        read[2] >= '0' && read[2] <= '7' &&
+        read[3] >= '0' && read[3] <= '7') {
+      *write++ = (char)(((read[1] - '0') << 6) |
+                        ((read[2] - '0') << 3) |
+                        (read[3] - '0'));
+      read += 4;
+    } else {
+      *write++ = *read++;
+    }
   }
-  if(ferror(f)){PLOGE("read mountinfo");ok=false;}
-  free(line);fclose(f);return ok&&t->count>0;
+
+  *write = '\0';
 }
-static bool under(const char *path,const char *prefix) {
-  size_t n=strlen(prefix);return strncmp(path,prefix,n)==0&&(path[n]=='\0'||path[n]=='/');
+
+static bool parse_mount_line(char *line, struct mount_entry *entry) {
+  char *separator = strstr(line, " - ");
+  if (!separator) return false;
+  *separator = '\0';
+
+  char root[MOUNT_FIELD_MAX] = { 0 };
+  char target[MOUNT_FIELD_MAX] = { 0 };
+  char type[MOUNT_TYPE_MAX] = { 0 };
+  char source[MOUNT_FIELD_MAX] = { 0 };
+  unsigned int id = 0;
+
+  if (sscanf(line, "%u %*u %*u:%*u %4095s %4095s",
+             &id, root, target) != 3 ||
+      sscanf(separator + 3, "%127s %4095s", type, source) != 2) {
+    return false;
+  }
+
+  /* A width-limited scan that fills a field may have truncated its value. */
+  if (strlen(root) == sizeof(root) - 1 ||
+      strlen(target) == sizeof(target) - 1 ||
+      strlen(source) == sizeof(source) - 1) {
+    return false;
+  }
+
+  decode_mount_field(root);
+  decode_mount_field(target);
+  decode_mount_field(source);
+
+  entry->id = id;
+  entry->root = strdup(root);
+  entry->target = strdup(target);
+  entry->source = strdup(source);
+
+  if (!entry->root || !entry->target || !entry->source) {
+    free(entry->root);
+    free(entry->target);
+    free(entry->source);
+    memset(entry, 0, sizeof(*entry));
+    return false;
+  }
+
+  return true;
 }
-static bool root_source(const char *s) {
-  return !strcmp(s,"KSU")||!strcmp(s,"APatch")||!strcmp(s,"kpatch")||!strcmp(s,"magisk");
+
+static bool mount_table_read(struct mount_table *table) {
+  FILE *file = fopen("/proc/self/mountinfo", "re");
+  if (!file) {
+    PLOGE("open /proc/self/mountinfo");
+    return false;
+  }
+
+  char *line = NULL;
+  size_t line_capacity = 0;
+  bool ok = true;
+
+  while (getline(&line, &line_capacity, file) >= 0) {
+    char *newline = strchr(line, '\n');
+    if (newline) *newline = '\0';
+
+    if (!mount_table_reserve(table, table->count + 1)) {
+      LOGE("mount restore: failed to grow mount table");
+      ok = false;
+      break;
+    }
+
+    struct mount_entry entry = { 0 };
+    if (!parse_mount_line(line, &entry)) {
+      LOGE("mount restore: malformed or unrepresentable mountinfo entry");
+      ok = false;
+      break;
+    }
+
+    table->items[table->count++] = entry;
+  }
+
+  if (ferror(file)) {
+    PLOGE("read /proc/self/mountinfo");
+    ok = false;
+  }
+
+  free(line);
+  fclose(file);
+
+  return ok && table->count > 0;
 }
-static bool loop_source(const char *s) { return strncmp(s,LOOP_PREFIX,sizeof(LOOP_PREFIX)-1)==0; }
-static int by_id_desc(const void *a,const void *b) {
-  const struct mount_entry *x=a,*y=b;return (x->id<y->id)-(x->id>y->id);
+
+/* Prefix matching must respect path-component boundaries. */
+static bool path_at_or_below(const char *path, const char *prefix) {
+  size_t length = strlen(prefix);
+  return strncmp(path, prefix, length) == 0 &&
+         (path[length] == '\0' || path[length] == '/');
 }
+
+static bool is_root_source(const char *source) {
+  return strcmp(source, "KSU") == 0 ||
+         strcmp(source, "APatch") == 0 ||
+         strcmp(source, "kpatch") == 0 ||
+         strcmp(source, "magisk") == 0;
+}
+
+static bool is_loop_source(const char *source) {
+  return strncmp(source, LOOP_SOURCE_PREFIX,
+                 sizeof(LOOP_SOURCE_PREFIX) - 1) == 0;
+}
+
+static bool is_root_trace(const struct mount_entry *entry,
+                          const char *module_loop_source) {
+  return path_at_or_below(entry->root, MODULE_ROOT) ||
+         path_at_or_below(entry->target, MODULE_TARGET) ||
+         (module_loop_source &&
+          strcmp(entry->source, module_loop_source) == 0) ||
+         is_root_source(entry->source);
+}
+
+static int compare_mount_id_descending(const void *left, const void *right) {
+  const struct mount_entry *a = left;
+  const struct mount_entry *b = right;
+
+  if (a->id == b->id) return 0;
+  return a->id > b->id ? -1 : 1;
+}
+
 bool revert_root_traces_here(void) {
-  struct mount_table t={0};if(!read_mountinfo(&t)){table_free(&t);return false;}
-  const char *loop=NULL;
-  for(size_t i=0;i<t.count;i++)
-    if(!strcmp(t.items[i].target,MODULE_TARGET)&&loop_source(t.items[i].source)){loop=t.items[i].source;break;}
-  size_t traces=0;bool product=false;
-  for(size_t i=0;i<t.count;i++) {
-    struct mount_entry *e=&t.items[i];
-    bool selected=under(e->root,MODULE_ROOT)||under(e->target,MODULE_TARGET)||
-      (loop&&strcmp(e->source,loop)==0)||root_source(e->source);
-    if(selected){traces++;if(!strcmp(e->target,PRODUCT_MOUNT))product=true;}
+  struct mount_table table = { 0 };
+  if (!mount_table_read(&table)) {
+    mount_table_free(&table);
+    return false;
   }
-  if(product){LOGW("mount restore: refusing to detach selected /product mount");table_free(&t);return false;}
-  if(!traces){LOGV("mount restore: no root/module traces");table_free(&t);return true;}
-  qsort(t.items,t.count,sizeof(*t.items),by_id_desc);
-  bool complete=true;
-  for(size_t i=0;i<t.count;i++) {
-    struct mount_entry *e=&t.items[i];
-    bool selected=under(e->root,MODULE_ROOT)||under(e->target,MODULE_TARGET)||
-      (loop&&strcmp(e->source,loop)==0)||root_source(e->source);
-    if(!selected)continue;
-    if(umount2(e->target,MNT_DETACH)==0)LOGD("mount restore: detached %s id=%u",e->target,e->id);
-    else {LOGW("mount restore: detach %s id=%u failed: %s",e->target,e->id,strerror(errno));complete=false;}
+
+  /* KSU may expose all module mounts through one loop-device source. */
+  const char *module_loop_source = NULL;
+  for (size_t i = 0; i < table.count; ++i) {
+    const struct mount_entry *entry = &table.items[i];
+    if (strcmp(entry->target, MODULE_TARGET) == 0 &&
+        is_loop_source(entry->source)) {
+      module_loop_source = entry->source;
+      break;
+    }
   }
-  table_free(&t);return complete;
+
+  size_t trace_count = 0;
+  bool has_product_trace = false;
+
+  for (size_t i = 0; i < table.count; ++i) {
+    const struct mount_entry *entry = &table.items[i];
+    if (!is_root_trace(entry, module_loop_source)) continue;
+
+    ++trace_count;
+    if (strcmp(entry->target, PRODUCT_MOUNT) == 0)
+      has_product_trace = true;
+  }
+
+  /* /product can contain ROM/zygote resources; never detach it. */
+  if (has_product_trace) {
+    LOGW("mount restore: refusing cleanup because a selected trace targets /product");
+    mount_table_free(&table);
+    return false;
+  }
+
+  if (trace_count == 0) {
+    LOGV("mount restore: no root/module mount traces found");
+    mount_table_free(&table);
+    return true;
+  }
+
+  /* Higher mount IDs are stacked later and must be detached first. */
+  qsort(table.items, table.count, sizeof(*table.items),
+        compare_mount_id_descending);
+
+  bool complete = true;
+  for (size_t i = 0; i < table.count; ++i) {
+    const struct mount_entry *entry = &table.items[i];
+    if (!is_root_trace(entry, module_loop_source)) continue;
+
+    if (umount2(entry->target, MNT_DETACH) == 0) {
+      LOGD("mount restore: detached %s (mount id %u)",
+           entry->target, entry->id);
+    } else {
+      LOGW("mount restore: failed to detach %s (mount id %u): %s",
+           entry->target, entry->id, strerror(errno));
+      complete = false;
+    }
+  }
+
+  mount_table_free(&table);
+  return complete;
 }
+
 bool refresh_mount_line(void) {
-  FILE *f=setmntent("/proc/self/mounts","r");if(!f){PLOGE("open /proc/self/mounts");return false;}
-  size_t n=0;while(getmntent(f)!=NULL)n++;endmntent(f);
-  if(!n){LOGE("mount restore: empty /proc/self/mounts");return false;}return true;
+  FILE *mounts = setmntent("/proc/self/mounts", "r");
+  if (!mounts) {
+    PLOGE("open /proc/self/mounts");
+    return false;
+  }
+
+  size_t lines = 0;
+  while (getmntent(mounts) != NULL) ++lines;
+  endmntent(mounts);
+
+  if (lines == 0) {
+    LOGE("mount restore: /proc/self/mounts is empty");
+    return false;
+  }
+
+  return true;
 }

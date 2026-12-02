@@ -232,6 +232,25 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
   return true;
 }
 
+static void revert_process_mounts(struct zygisk_context *ctx) {
+  FLAG_SET(ctx, DO_REVERT_UNMOUNT);
+
+  const bool is_app_zygote =
+      ctx->process && strncmp(ctx->process, "app_zygote", sizeof("app_zygote") - 1) == 0;
+  const bool is_webview_zygote =
+      ctx->process && strcmp(ctx->process, "webview_zygote") == 0;
+
+  /* App zygotes can unshare again while creating renderers; use stable clean ns. */
+  if (is_app_zygote || is_webview_zygote ||
+      unshare(CLONE_NEWNS) == -1 || !revert_root_traces_here()) {
+    if (!update_mnt_ns(Clean, false))
+      LOGE("Failed to switch process to the cached clean mount namespace");
+    return;
+  }
+
+  LOGD("Applied process-private revert-only mount cleanup");
+}
+
 /* INFO: Hook function declarations */
 #define DCL_HOOK_FUNC(ret, func, ...) \
   ret (*old_##func)(__VA_ARGS__);     \
@@ -1280,35 +1299,18 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
     setenv("ZYGISK_ENABLED", "1", 1);
   }
 
-  /* Revert only inside a process-private mount tree; never mutate Zygote's tree. */
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
-  bool is_app_zygote = strncmp(ctx->process, "app_zygote", sizeof("app_zygote") - 1) == 0;
-  bool is_webview_zygote = strcmp(ctx->process, "webview_zygote") == 0;
+  bool is_webview_zygote = ctx->process && strcmp(ctx->process, "webview_zygote") == 0;
+  in_denylist = in_denylist || is_webview_zygote;
 
-  if (in_denylist || is_webview_zygote) {
-    FLAG_SET(ctx, DO_REVERT_UNMOUNT);
-    if (is_app_zygote || is_webview_zygote ||
-        unshare(CLONE_NEWNS) == -1 || !revert_root_traces_here()) {
-      if (!update_mnt_ns(Clean, false))
-        LOGE("Failed to switch process to the cached clean mount namespace");
-    } else {
-      LOGD("Applied process-private revert-only mount cleanup");
-    }
-  }
+  if (in_denylist) revert_process_mounts(ctx);
 
-  /* Run modules after the initial cleanup so their own mounts remain intact. */
+  /* Modules run after initial cleanup so their own mounts remain intact. */
   rz_run_modules_pre(ctx);
 
   /* Modules may request the same cleanup for processes outside the denylist. */
-  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT)) {
-    if (is_app_zygote || is_webview_zygote ||
-        unshare(CLONE_NEWNS) == -1 || !revert_root_traces_here()) {
-      if (!update_mnt_ns(Clean, false))
-        LOGE("Failed to switch process to the cached clean mount namespace");
-    } else {
-      LOGD("Applied module-requested revert-only mount cleanup");
-    }
-  }
+  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
+    revert_process_mounts(ctx);
 }
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
