@@ -166,7 +166,7 @@ static bool is_selected_mount(const struct mount_entry *entry,
   if (ksu_loop_source && strcmp(entry->source, ksu_loop_source) == 0) return true;
 
   if (path_prefix(entry->root, "/adb/modules")) return true;
-  if (path_prefix(entry->target, "/data/adb")) return true;
+  if (strncmp(entry->target, "/data/adb/", 10) == 0) return true;
   if (contains_root_path(entry->super_options)) return true;
   return false;
 }
@@ -297,7 +297,6 @@ bool restore_mounts_only(uint32_t info_flags) {
 
   LOGD("mount restore: detached %zu/%zu selected mount(s) in current namespace",
        detached, selected);
-  free(ksu_loop_source ? NULL : NULL); /* source is owned by entries */
   free_mount_entries(entries, count);
   return complete;
 }
