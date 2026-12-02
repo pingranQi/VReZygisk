@@ -64,7 +64,7 @@ static bool root_source_matches(uint32_t flags, const char *source) {
   if ((flags & PROCESS_ROOT_IS_APATCH) &&
       (strcmp(source, "APatch") == 0 || strcmp(source, "kpatch") == 0))
     return true;
-  if ((flags & PROCESS_ROOT_IS_KERNELSU) && strcmp(source, "KSU") == 0)
+  if ((flags & PROCESS_ROOT_IS_KSU) && strcmp(source, "KSU") == 0)
     return true;
   if ((flags & PROCESS_ROOT_IS_MAGISK) && strcmp(source, "magisk") == 0)
     return true;
@@ -144,7 +144,7 @@ bool revert_root_traces_here(uint32_t info_flags) {
     if ((info_flags & PROCESS_ROOT_IS_KERNELSU) &&
         strcmp(target, MODULE_MOUNT_DIR) == 0 &&
         strncmp(source, "/dev/block/loop", strlen("/dev/block/loop")) == 0) {
-      strlcpy(loop_source, source, sizeof(loop_source));
+      snprintf(loop_source, sizeof(loop_source), "%s", source);
       break;
     }
   }
@@ -201,7 +201,7 @@ bool revert_root_traces_here(uint32_t info_flags) {
       continue;
     }
 
-    PLOGW("detach root mount %s (id=%u)", traces.items[i].path, traces.items[i].id);
+    LOGW("detach root mount %s (id=%u) failed: %s", traces.items[i].path, traces.items[i].id, strerror(errno));
     complete = false;
   }
 
