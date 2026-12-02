@@ -193,11 +193,6 @@ bool restore_mounts_only(uint32_t info_flags) {
     return false;
   }
 
-  if (!ensure_private_app_namespace()) {
-    LOGW("mount restore: namespace isolation failed; refusing to unmount");
-    return false;
-  }
-
   FILE *file = fopen("/proc/self/mountinfo", "r");
   if (!file) {
     PLOGE("mount restore: open /proc/self/mountinfo");
@@ -280,6 +275,18 @@ bool restore_mounts_only(uint32_t info_flags) {
       }
       ++selected;
     }
+  }
+
+  if (selected == 0) {
+    LOGD("mount restore: no root/module mounts found");
+    free_mount_entries(entries, count);
+    return true;
+  }
+
+  if (!ensure_private_app_namespace()) {
+    LOGW("mount restore: namespace isolation failed; refusing to unmount");
+    free_mount_entries(entries, count);
+    return false;
   }
 
   if (selected > 1)
