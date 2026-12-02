@@ -92,9 +92,9 @@ static bool append_mount(struct mount_list *list, int id, const char *root,
 
   struct mount_record item = {
     .id = id,
-    .root = decode_mount_field(root),
-    .target = decode_mount_field(target),
-    .source = decode_mount_field(source)
+    .root = strdup(root),
+    .target = strdup(target),
+    .source = strdup(source)
   };
   if (!item.root || !item.target || !item.source) {
     free(item.root);
@@ -146,7 +146,7 @@ static bool collect_root_mounts(uint32_t info_flags, struct mount_list *list) {
     return false;
   }
 
-  FILE *file = fopen("/proc/self/mountinfo", "re");
+  FILE *file = fopen("/proc/self/mountinfo", "r");
   if (!file) {
     PLOGE("open /proc/self/mountinfo");
     return false;
@@ -182,8 +182,9 @@ static bool collect_root_mounts(uint32_t info_flags, struct mount_list *list) {
     int id = 0;
     char *root = NULL, *target = NULL, *source = NULL;
     if (!parse_mountinfo_line(line, &id, &root, &target, &source)) {
-      LOGW("Mount restore: ignoring malformed mountinfo row");
-      continue;
+      LOGE("Mount restore: malformed /proc/self/mountinfo row; aborting safely");
+      complete = false;
+      break;
     }
 
     char *decoded_root = decode_mount_field(root);
