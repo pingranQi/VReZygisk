@@ -81,14 +81,14 @@ static bool mount_path_at_or_under(const char *path, const char *prefix) {
 }
 
 /* Parse only fields needed for conservative root-trace selection. */
-static bool parse_mount_line(char *line, struct mount_entry *entry) {
+static int parse_mount_line(char *line, struct mount_entry *entry) {
   char *separator = strstr(line, " - ");
-  if (separator == NULL) return false;
+  if (separator == NULL) return 0;
   *separator = '\0';
 
   char *save = NULL;
   char *field = strtok_r(line, " ", &save);
-  if (field == NULL) return false;
+  if (field == NULL) return 0;
   char *endp = NULL;
   unsigned long id = strtoul(field, &endp, 10);
   if (endp == field || *endp != '\0' || id == 0 || id > UINT32_MAX) return false;
@@ -98,7 +98,7 @@ static bool parse_mount_line(char *line, struct mount_entry *entry) {
   char *target = NULL;
   for (unsigned int index = 1; index <= 4; ++index) {
     field = strtok_r(NULL, " ", &save);
-    if (field == NULL) return false;
+    if (field == NULL) return 0;
     if (index == 3) root = field;
     if (index == 4) target = field;
   }
@@ -106,7 +106,7 @@ static bool parse_mount_line(char *line, struct mount_entry *entry) {
   char *post_save = NULL;
   char *fstype = strtok_r(separator + 3, " ", &post_save);
   char *source = strtok_r(NULL, " ", &post_save);
-  if (fstype == NULL || source == NULL) return false;
+  if (fstype == NULL || source == NULL) return 0;
   (void)fstype;
 
   entry->id = (unsigned int)id;
@@ -138,7 +138,13 @@ static bool read_mount_list(struct mount_list *list) {
   bool ok = true;
   while (getline(&line, &line_capacity, file) != -1) {
     struct mount_entry entry = { 0 };
-    if (!parse_mount_line(line, &entry)) continue;
+    int parsed = parse_mount_line(line, &entry);
+    if (parsed == 0) continue;
+    if (parsed < 0) {
+      LOGE("mount restore: failed to allocate a parsed mount entry");
+      ok = false;
+      break;
+    }
     if (!mount_list_reserve(list, list->count + 1)) {
       free(entry.root);
       free(entry.target);
