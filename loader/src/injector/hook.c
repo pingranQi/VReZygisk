@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -22,6 +23,7 @@
 #include "daemon.h"
 #include "hook.h"
 #include "hiding.h"
+#include "mount_revert.h"
 #include "misc.h"
 #include "module.h"
 
@@ -1294,24 +1296,18 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
   if (in_denylist) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
-    update_mnt_ns(Clean, false);
+    if (!revert_root_mounts_here())
+      LOGW("In-place mount restoration was incomplete; preserving remaining mounts");
   }
 
-  /* INFO: Executed after setns to ensure a module can update the mounts of an
-              application without worrying about it being overwritten by setns.
-  */
+  /* Modules run after the denylist revert, so their intentional mounts are retained. */
   rz_run_modules_pre(ctx);
 
-  /* INFO: The modules may request that although the process is NOT in
-              the DenyList, it has its mount namespace switched to the clean
-              one.
-
-              So to ensure this behavior happens, we must also check after the
-              modules are loaded and executed, so that the modules can have
-              the chance to request it.
-  */
-  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
-    update_mnt_ns(Clean, false);
+  /* FORCE_DENYLIST_UNMOUNT can also request a revert for a non-denylisted app. */
+  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT)) {
+    if (!revert_root_mounts_here())
+      LOGW("Requested in-place mount restoration was incomplete");
+  }
 }
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
