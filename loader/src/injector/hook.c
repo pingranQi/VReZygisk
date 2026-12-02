@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/mman.h>
+#include <sched.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -22,6 +23,7 @@
 #include "daemon.h"
 #include "hook.h"
 #include "hiding.h"
+#include "unmount.h"
 #include "misc.h"
 #include "module.h"
 
@@ -1278,50 +1280,46 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
     setenv("ZYGISK_ENABLED", "1", 1);
   }
 
-  /* INFO: Modules only have two "start off" points from Zygisk, preSpecialize and
-             postSpecialize. In preSpecialize, the process still has privileged
-             permissions, and therefore can execute mount/umount/setns functions.
-             If we update the mount namespace AFTER executing them, any mounts made
-             will be lost, and the process will not have access to them anymore.
-
-           In postSpecialize, while still could have its mounts modified with the
-             assistance of a Zygisk companion, it will already have the mount
-             namespace switched by then, so there won't be issues.
-
-           Knowing this, we update the mns before execution, so that they can still
-             make changes to mounts in DenyListed processes without being reverted.
-  */
+  /* Revert only inside a process-private mount tree; never mutate Zygote's tree. */
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
-  if (in_denylist) {
+  bool is_app_zygote = strncmp(ctx->process, "app_zygote", sizeof("app_zygote") - 1) == 0;
+  bool is_webview_zygote = strcmp(ctx->process, "webview_zygote") == 0;
+
+  if (in_denylist || is_webview_zygote) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
-    update_mnt_ns(Clean, false);
+    if (is_app_zygote || is_webview_zygote ||
+        unshare(CLONE_NEWNS) == -1 || !revert_root_traces_here()) {
+      if (!update_mnt_ns(Clean, false))
+        LOGE("Failed to switch process to the cached clean mount namespace");
+    } else {
+      LOGD("Applied process-private revert-only mount cleanup");
+    }
   }
 
-  /* INFO: Executed after setns to ensure a module can update the mounts of an
-              application without worrying about it being overwritten by setns.
-  */
+  /* Run modules after the initial cleanup so their own mounts remain intact. */
   rz_run_modules_pre(ctx);
 
-  /* INFO: The modules may request that although the process is NOT in
-              the DenyList, it has its mount namespace switched to the clean
-              one.
-
-              So to ensure this behavior happens, we must also check after the
-              modules are loaded and executed, so that the modules can have
-              the chance to request it.
-  */
-  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
-    update_mnt_ns(Clean, false);
+  /* Modules may request the same cleanup for processes outside the denylist. */
+  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT)) {
+    if (is_app_zygote || is_webview_zygote ||
+        unshare(CLONE_NEWNS) == -1 || !revert_root_traces_here()) {
+      if (!update_mnt_ns(Clean, false))
+        LOGE("Failed to switch process to the cached clean mount namespace");
+    } else {
+      LOGD("Applied module-requested revert-only mount cleanup");
+    }
+  }
 }
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
   rz_run_modules_post(ctx);
 
-  /* Module mappings are only final after callbacks. Hide private /data/adb
-   * mappings in processes whose mount namespace was reverted. */
-  if (zygisk_module_length > 0 && FLAG_GET(ctx, DO_REVERT_UNMOUNT) &&
-      !hide_module_maps(self_dev, self_ino)) {
-    LOGW("Failed to hide private module mappings");
+  /* Refresh libc's inherited mount table after mount cleanup. Module mappings
+   * are final only after all post-specialize callbacks have completed. */
+  if (FLAG_GET(ctx, DO_REVERT_UNMOUNT)) {
+    if (!refresh_mount_line()) LOGW("Failed to refresh the process mount table");
+    if (zygisk_module_length > 0 && !hide_module_maps(self_dev, self_ino))
+      LOGW("Failed to hide private module mappings");
   }
 
   /* INFO: Allow the process name string to be released */
