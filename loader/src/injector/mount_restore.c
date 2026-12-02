@@ -162,11 +162,12 @@ static int compare_mount_id_desc(const void *lhs, const void *rhs) {
 static bool is_selected_mount(const struct mount_entry *entry,
                               const char *source_name,
                               bool is_magisk,
+                              bool is_ksu,
                               const char *ksu_loop_source) {
   if (strcmp(entry->source, source_name) == 0) return true;
   if (is_magisk && strcmp(entry->source, "worker") == 0) return true;
   if (strcmp(entry->source, "YukiZygisk") == 0) return true;
-  if (!is_magisk && strcmp(entry->source, "YukiSU") == 0) return true;
+  if (is_ksu && strcmp(entry->source, "YukiSU") == 0) return true;
   if (ksu_loop_source && strcmp(entry->source, ksu_loop_source) == 0) return true;
 
   if (path_prefix(entry->root, "/adb/modules")) return true;
@@ -267,7 +268,7 @@ bool restore_mounts_only(uint32_t info_flags) {
 
   size_t selected = 0;
   for (size_t i = 0; i < count; ++i) {
-    if (is_selected_mount(&entries[i], source_name, is_magisk, ksu_loop_source)) {
+    if (is_selected_mount(&entries[i], source_name, is_magisk, is_ksu, ksu_loop_source)) {
       if (selected != i) {
         struct mount_entry swap = entries[selected];
         entries[selected] = entries[i];
