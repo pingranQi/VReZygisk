@@ -22,6 +22,7 @@
 #include "daemon.h"
 #include "hook.h"
 #include "hiding.h"
+#include "mount_restore.h"
 #include "misc.h"
 #include "module.h"
 
@@ -1294,34 +1295,40 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
   if (in_denylist) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
-    update_mnt_ns(Clean, false);
+
+    /*
+     * App zygotes outlive the specialization call and fork their own children.
+     * Keep their namespace lifetime stable by using the cached clean namespace.
+     * Ordinary app processes get a private mount-tree copy and detach traces
+     * locally; a failed or partial revert falls back to the daemon snapshot.
+     */
+    size_t process_len = ctx->process != NULL ? strlen(ctx->process) : 0;
+    bool is_app_zygote = process_len > sizeof("_zygote") - 1 &&
+        strcmp(ctx->process + process_len - (sizeof("_zygote") - 1), "_zygote") == 0;
+
+    if (is_app_zygote || !restore_mounts_here()) {
+      if (!update_mnt_ns(Clean, false)) {
+        LOGE("Failed to restore mount namespace for denylisted process");
+      }
+    }
   }
 
-  /* INFO: Executed after setns to ensure a module can update the mounts of an
-              application without worrying about it being overwritten by setns.
-  */
+  /* Modules may explicitly request the clean namespace on non-denylisted apps. */
   rz_run_modules_pre(ctx);
 
-  /* INFO: The modules may request that although the process is NOT in
-              the DenyList, it has its mount namespace switched to the clean
-              one.
-
-              So to ensure this behavior happens, we must also check after the
-              modules are loaded and executed, so that the modules can have
-              the chance to request it.
-  */
-  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
-    update_mnt_ns(Clean, false);
+  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT)) {
+    if (!update_mnt_ns(Clean, false)) {
+      LOGE("Failed to apply module-requested clean mount namespace");
+    }
+  }
 }
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
   rz_run_modules_post(ctx);
 
-  /* Module mappings are only final after callbacks. Hide private /data/adb
-   * mappings in processes whose mount namespace was reverted. */
-  if (zygisk_module_length > 0 && FLAG_GET(ctx, DO_REVERT_UNMOUNT) &&
-      !hide_module_maps(self_dev, self_ino)) {
-    LOGW("Failed to hide private module mappings");
+  /* Refresh bionic's cached mount line after the process mount tree is restored. */
+  if (FLAG_GET(ctx, DO_REVERT_UNMOUNT) && !refresh_mount_line()) {
+    LOGW("Failed to refresh libc mount table cache after mount restore");
   }
 
   /* INFO: Allow the process name string to be released */
