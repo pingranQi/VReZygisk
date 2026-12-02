@@ -22,6 +22,7 @@
 #include "daemon.h"
 #include "hook.h"
 #include "hiding.h"
+#include "mount_restore.h"
 #include "misc.h"
 #include "module.h"
 
