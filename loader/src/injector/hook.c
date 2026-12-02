@@ -10,7 +10,6 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <mntent.h>
 #include <sched.h>
 #include <sys/mount.h>
 #include <sys/mman.h>
@@ -1348,9 +1347,7 @@ static void rz_app_specialize_post(struct zygisk_context *ctx) {
     if (!refresh_mount_line())
       LOGW("Failed to refresh bionic's cached mount entry");
 
-    /* Module mappings are final only after every post-specialize callback. */
-    if (zygisk_module_length > 0 && !hide_module_maps(self_dev, self_ino))
-      LOGW("Failed to hide private module mappings");
+    /* This feature restores mounts only; memory mappings are handled separately. */
   }
 
   /* INFO: Allow the process name string to be released */
