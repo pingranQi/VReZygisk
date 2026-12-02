@@ -23,6 +23,7 @@ struct mount_entry {
   char *root;
   char *target;
   char *source;
+  char *super;
 };
 
 struct mount_table {
@@ -36,6 +37,7 @@ static void mount_table_free(struct mount_table *table) {
     free(table->items[i].root);
     free(table->items[i].target);
     free(table->items[i].source);
+    free(table->items[i].super);
   }
 
   free(table->items);
@@ -88,34 +90,39 @@ static bool parse_mount_line(char *line, struct mount_entry *entry) {
   char target[MOUNT_FIELD_MAX] = { 0 };
   char type[MOUNT_TYPE_MAX] = { 0 };
   char source[MOUNT_FIELD_MAX] = { 0 };
+  char super[MOUNT_FIELD_MAX] = { 0 };
   unsigned int id = 0;
 
   if (sscanf(line, "%u %*u %*u:%*u %4095s %4095s",
              &id, root, target) != 3 ||
-      sscanf(separator + 3, "%127s %4095s", type, source) != 2) {
+      sscanf(separator + 3, "%127s %4095s %4095s", type, source, super) != 3) {
     return false;
   }
 
   /* A width-limited scan that fills a field may have truncated its value. */
   if (strlen(root) == sizeof(root) - 1 ||
       strlen(target) == sizeof(target) - 1 ||
-      strlen(source) == sizeof(source) - 1) {
+      strlen(source) == sizeof(source) - 1 ||
+      strlen(super) == sizeof(super) - 1) {
     return false;
   }
 
   decode_mount_field(root);
   decode_mount_field(target);
   decode_mount_field(source);
+  decode_mount_field(super);
 
   entry->id = id;
   entry->root = strdup(root);
   entry->target = strdup(target);
   entry->source = strdup(source);
+  entry->super = strdup(super);
 
-  if (!entry->root || !entry->target || !entry->source) {
+  if (!entry->root || !entry->target || !entry->source || !entry->super) {
     free(entry->root);
     free(entry->target);
     free(entry->source);
+    free(entry->super);
     memset(entry, 0, sizeof(*entry));
     return false;
   }
@@ -176,7 +183,9 @@ static bool is_root_source(const char *source) {
   return strcmp(source, "KSU") == 0 ||
          strcmp(source, "APatch") == 0 ||
          strcmp(source, "kpatch") == 0 ||
-         strcmp(source, "magisk") == 0;
+         strcmp(source, "magisk") == 0 ||
+         strcmp(source, "YukiSU") == 0 ||
+         strcmp(source, "YukiZygisk") == 0;
 }
 
 static bool is_loop_source(const char *source) {
@@ -190,6 +199,9 @@ static bool is_root_trace(const struct mount_entry *entry,
          path_at_or_below(entry->target, MODULE_TARGET) ||
          (module_loop_source &&
           strcmp(entry->source, module_loop_source) == 0) ||
+         strncmp(entry->target, "/data/adb/", sizeof("/data/adb/") - 1) == 0 ||
+         strstr(entry->super, "/adb/modules") != NULL ||
+         strstr(entry->super, "/data/adb/") != NULL ||
          is_root_source(entry->source);
 }
 
