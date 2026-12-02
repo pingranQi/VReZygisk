@@ -71,7 +71,7 @@ static bool mount_list_push(struct mount_list *list, unsigned int id,
 /* Parse fixed mountinfo fields and the filesystem source; optional fields are ignored. */
 static bool parse_mount_line(char *line, struct mount_list *list) {
   char *separator = strstr(line, " - ");
-  if (!separator) return true;
+  if (!separator) return false;
   *separator = '\0';
 
   char *save = NULL;
@@ -82,17 +82,17 @@ static bool parse_mount_line(char *line, struct mount_list *list) {
   char *target = strtok_r(NULL, " ", &save);
   char *mount_options = strtok_r(NULL, " ", &save);
   (void)parent; (void)device; (void)mount_options;
-  if (!id_text || !root || !target) return true;
+  if (!id_text || !root || !target) return false;
 
   char *end = NULL;
   unsigned long id = strtoul(id_text, &end, 10);
-  if (!end || *end || id == 0 || id > UINT32_MAX) return true;
+  if (!end || *end || id == 0 || id > UINT32_MAX) return false;
 
   save = NULL;
   char *fs_type = strtok_r(separator + 3, " ", &save);
   char *source = strtok_r(NULL, " ", &save);
   (void)fs_type;
-  if (!source) return true;
+  if (!source) return false;
   return mount_list_push(list, (unsigned int)id, root, target, source);
 }
 
@@ -219,7 +219,7 @@ bool revert_root_traces_here(uint32_t info_flags) {
       ++detached;
       LOGD("mount revert: detached %s (id %u)", e->target, e->id);
     } else {
-      PLOGW("mount revert: detach %s (id %u)", e->target, e->id);
+      PLOGE("mount revert: detach %s (id %u)", e->target, e->id);
       ok = false;
     }
   }
