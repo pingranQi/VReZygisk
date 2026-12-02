@@ -228,6 +228,14 @@ bool revert_mode_enabled(void) {
 }
 
 bool revert_root_traces_here(uint32_t info_flags) {
+  const uint32_t root_mask = PROCESS_ROOT_IS_KSU |
+                             PROCESS_ROOT_IS_APATCH |
+                             PROCESS_ROOT_IS_MAGISK;
+  if ((info_flags & root_mask) == 0) {
+    LOGW("Root implementation is unknown; refusing partial mount selection");
+    return false;
+  }
+
   /*
    * unshare(CLONE_NEWNS) creates a process-local mount tree. Make it recursively
    * private too: shared-subtree propagation must never reach the zygote.
