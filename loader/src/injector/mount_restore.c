@@ -205,6 +205,16 @@ bool restore_mounts_here(void) {
     return false;
   }
 
+  /*
+   * The syscall creates a new namespace but does not promise util-linux's
+   * --make-rprivate step. Explicitly stop shared-subtree propagation before
+   * detaching anything, otherwise a vendor shared mount could affect zygote.
+   */
+  if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) == -1) {
+    PLOGE("mount restore: make mount tree private");
+    return false;
+  }
+
   struct mount_list all = { 0 };
   if (!read_mount_list(&all)) {
     LOGE("mount restore: unable to read a complete mount table");
