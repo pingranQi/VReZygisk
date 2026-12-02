@@ -184,7 +184,7 @@ static bool collect_maps_snapshot(struct hide_state *state) {
     close(maps_fd);
 
     uint8_t ack = 0;
-    bool acknowledged = read_uint8(sockets[1], &ack) == (ssize_t)sizeof(ack);
+    bool acknowledged = read_uint8_t(sockets[1], &ack) == (ssize_t)sizeof(ack);
     close(sockets[1]);
     _exit(acknowledged ? 0 : 1);
   }
@@ -202,7 +202,7 @@ static bool collect_maps_snapshot(struct hide_state *state) {
   if (maps == NULL) {
     PLOGE("anonymous memory: fdopen maps snapshot");
     close(maps_fd);
-    (void)write_uint8(sockets[0], 1);
+    (void)write_uint8_t(sockets[0], 1);
     close(sockets[0]);
     int status;
     while (waitpid(child, &status, 0) == -1 && errno == EINTR) {}
@@ -232,7 +232,7 @@ static bool collect_maps_snapshot(struct hide_state *state) {
   free(line);
   fclose(maps);
 
-  if (write_uint8(sockets[0], 1) != (ssize_t)sizeof(uint8_t)) {
+  if (write_uint8_t(sockets[0], 1) != (ssize_t)sizeof(uint8_t)) {
     PLOGE("anonymous memory: acknowledge maps reader");
     complete = false;
   }
