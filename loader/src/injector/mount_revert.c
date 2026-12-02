@@ -246,8 +246,8 @@ bool revert_root_mounts_here(void) {
       LOGD("mount revert: detached %s (mount id %u)",
            targets.items[i].path, targets.items[i].id);
     } else {
-      PLOGW("mount revert: detach %s (mount id %u)",
-            targets.items[i].path, targets.items[i].id);
+      LOGW("mount revert: detach %s (mount id %u) failed: %s",
+           targets.items[i].path, targets.items[i].id, strerror(errno));
       complete = false;
     }
   }
