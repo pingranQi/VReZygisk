@@ -21,6 +21,7 @@
 
 #include "daemon.h"
 #include "hook.h"
+#include "hiding.h"
 #include "misc.h"
 #include "module.h"
 
@@ -318,8 +319,15 @@ DCL_HOOK_FUNC(int, pthread_attr_setstacksize, void *target, size_t size) {
 
     csoloader_deinit();
 
+    /* Module callbacks have finished; retain only same-address hidden copies. */
+    if (zygisk_module_length > 0 && !module_maps_hidden() &&
+        !hide_module_maps(self_dev, self_ino)) {
+      LOGW("Failed to hide private module mappings before injector teardown");
+    }
+
     if (!should_unmap_zygisk) {
-      LOGW("Failed to unmap libzygisk.so, skipping munmap");
+      LOGW("Failed to unmap libzygisk.so; keeping it resident and hiding its mappings");
+      if (!module_maps_hidden()) hide_module_maps(self_dev, self_ino);
 
       enable_unloader = false;
 
@@ -338,11 +346,15 @@ DCL_HOOK_FUNC(int, pthread_attr_setstacksize, void *target, size_t size) {
 
     plti_deinit(&plti_ctx);
 
-    LOGD("unmap libzygisk.so loaded at %p with size %zu", start_addr, block_size);
+    LOGD("unmap libzygisk.so loaded at %p, size %zu", start_addr, block_size);
 
     [[clang::musttail]] return munmap(start_addr, block_size);
   }
 
+  /* A failed JNI/PLT cleanup can leave the injector resident. Hide its own
+   * mappings and any remaining private mappings backed by /data/adb. */
+  if (!module_maps_hidden()) hide_module_maps(self_dev, self_ino);
+  enable_unloader = false;
   return res;
 }
 
@@ -1304,6 +1316,13 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
   rz_run_modules_post(ctx);
+
+  /* Module mappings are only final after callbacks. Hide private /data/adb
+   * mappings in processes whose mount namespace was reverted. */
+  if (zygisk_module_length > 0 && FLAG_GET(ctx, DO_REVERT_UNMOUNT) &&
+      !hide_module_maps(self_dev, self_ino)) {
+    LOGW("Failed to hide private module mappings");
+  }
 
   /* INFO: Allow the process name string to be released */
   (*ctx->env)->ReleaseStringUTFChars(ctx->env, *ctx->args.app->nice_name, ctx->process);
