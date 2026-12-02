@@ -1230,7 +1230,8 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   }
 
   /* Restore root mounts while the child still has the privileges required by umount2.
-   * Run before module pre-specialize callbacks so their intentional mounts survive. */
+   * The helper isolates the child only when it still shares the Zygote namespace.
+   * Run before module callbacks so their intentional app mounts survive. */
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
   if (in_denylist) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
@@ -1248,8 +1249,7 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
   rz_run_modules_post(ctx);
 
-  /* Module mappings are only final after callbacks. Hide private /data/adb
-   * mappings in processes whose mount namespace was reverted. */
+  /* Module mappings are final after callbacks; clean their private mappings too. */
   if (zygisk_module_length > 0 && FLAG_GET(ctx, DO_REVERT_UNMOUNT) &&
       !hide_module_maps(self_dev, self_ino)) {
     LOGW("Failed to hide private module mappings");
