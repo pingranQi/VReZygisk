@@ -139,9 +139,8 @@ static bool read_mount_list(struct mount_list *list) {
   while (getline(&line, &line_capacity, file) != -1) {
     struct mount_entry entry = { 0 };
     int parsed = parse_mount_line(line, &entry);
-    if (parsed == 0) continue;
-    if (parsed < 0) {
-      LOGE("mount restore: failed to allocate a parsed mount entry");
+    if (parsed <= 0) {
+      LOGE("mount restore: malformed mountinfo line or allocation failure");
       ok = false;
       break;
     }
