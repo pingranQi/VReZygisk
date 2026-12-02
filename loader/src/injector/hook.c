@@ -10,6 +10,9 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <mntent.h>
+#include <sched.h>
+#include <sys/mount.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -24,6 +27,7 @@
 #include "hiding.h"
 #include "misc.h"
 #include "module.h"
+#include "unmount.h"
 
 #include "art_method.h"
 #include "cpp_strings.h"
@@ -1202,6 +1206,34 @@ static void rz_run_modules_post(struct zygisk_context *ctx) {
     LOGD("Modules unloaded: %zu/%zu", modules_unloaded, zygisk_module_length);
 }
 
+/*
+ * Revert mounts only inside this forked process. Zygote and unrelated apps
+ * retain the original mount tree; failures use the daemon's cached clean ns.
+ */
+static bool apply_mount_revert(struct zygisk_context *ctx) {
+  bool app_zygote = ctx->process != NULL && strstr(ctx->process, "app_zygote") != NULL;
+  bool webview_zygote = ctx->process != NULL && strcmp(ctx->process, "webview_zygote") == 0;
+
+  /* Child zygotes pass their namespace to descendants; use the stable clean ns. */
+  if (!revert_mode_enabled() || app_zygote || webview_zygote) {
+    LOGD("Using clean mount namespace for [%s]", ctx->process ? ctx->process : "unknown");
+    return update_mnt_ns(Clean, false);
+  }
+
+  /* unshare first: never detach mounts from the zygote's shared namespace. */
+  if (unshare(CLONE_NEWNS) == -1) {
+    PLOGE("Failed to create a private mount namespace; falling back to clean namespace");
+    return update_mnt_ns(Clean, false);
+  }
+
+  if (!revert_root_traces_here(ctx->info_flags)) {
+    LOGW("Mount revert was incomplete or unsafe; falling back to clean namespace");
+    return update_mnt_ns(Clean, false);
+  }
+
+  return true;
+}
+
 static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   FLAG_SET(ctx, APP_SPECIALIZE);
 
@@ -1291,37 +1323,34 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
            Knowing this, we update the mns before execution, so that they can still
              make changes to mounts in DenyListed processes without being reverted.
   */
-  bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
+  bool is_webview_zygote = ctx->process != NULL && strcmp(ctx->process, "webview_zygote") == 0;
+  bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) != 0 || is_webview_zygote;
+
   if (in_denylist) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
-    update_mnt_ns(Clean, false);
+    if (!apply_mount_revert(ctx))
+      LOGW("Could not isolate [%s] from root mounts", ctx->process);
   }
 
-  /* INFO: Executed after setns to ensure a module can update the mounts of an
-              application without worrying about it being overwritten by setns.
-  */
+  /* Modules run after isolation, so their mount changes stay process-local. */
   rz_run_modules_pre(ctx);
 
-  /* INFO: The modules may request that although the process is NOT in
-              the DenyList, it has its mount namespace switched to the clean
-              one.
-
-              So to ensure this behavior happens, we must also check after the
-              modules are loaded and executed, so that the modules can have
-              the chance to request it.
-  */
-  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
-    update_mnt_ns(Clean, false);
+  /* A module can request the same behavior for a non-denylisted process. */
+  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT) && !apply_mount_revert(ctx))
+    LOGW("Could not apply requested mount revert for [%s]", ctx->process);
 }
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
   rz_run_modules_post(ctx);
 
-  /* Module mappings are only final after callbacks. Hide private /data/adb
-   * mappings in processes whose mount namespace was reverted. */
-  if (zygisk_module_length > 0 && FLAG_GET(ctx, DO_REVERT_UNMOUNT) &&
-      !hide_module_maps(self_dev, self_ino)) {
-    LOGW("Failed to hide private module mappings");
+  if (FLAG_GET(ctx, DO_REVERT_UNMOUNT)) {
+    /* bionic keeps one parsed mount entry in a static buffer inherited at fork. */
+    if (!refresh_mount_line())
+      LOGW("Failed to refresh bionic's cached mount entry");
+
+    /* Module mappings are final only after every post-specialize callback. */
+    if (zygisk_module_length > 0 && !hide_module_maps(self_dev, self_ino))
+      LOGW("Failed to hide private module mappings");
   }
 
   /* INFO: Allow the process name string to be released */
