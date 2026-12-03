@@ -1244,7 +1244,15 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   if (unshare(CLONE_NEWNS) == -1) {
     PLOGE("mount revert: unshare private app namespace");
   } else if (mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) == -1) {
+    /* Some vendor kernels/SELinux policies reject the slave transition.
+     * A recursively private tree is equally safe for process-local cleanup. */
     PLOGE("mount revert: make app namespace slave");
+    if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) == -1) {
+      PLOGE("mount revert: make app namespace private");
+    } else {
+      LOGW("mount revert: using recursively private propagation");
+      FLAG_SET(ctx, APP_MOUNT_NAMESPACE_PRIVATE);
+    }
   } else {
     FLAG_SET(ctx, APP_MOUNT_NAMESPACE_PRIVATE);
   }
