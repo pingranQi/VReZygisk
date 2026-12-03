@@ -38,7 +38,7 @@ TREAT_WHEEL_INPUTS = treat-wheel/Makefile $(shell find treat-wheel/src -type f |
 MODULE_DONE = $(BUILD_DIR)/module-$(BUILD_TYPE).done
 LOADER_INPUTS = common.mk loader/Makefile $(shell find loader/src -type f | sort)
 ZYGISKD_INPUTS = common.mk zygiskd/Makefile $(shell find zygiskd/src -type f | sort) $(shell find loader/src/include -type f 2>/dev/null | sort)
-MODULE_INPUTS = scripts/sign.py $(shell find module/src -type f | sort) $(wildcard module/private_key module/public_key)
+MODULE_INPUTS = scripts/sign.py scripts/package.py $(shell find module/src -type f | sort) $(wildcard module/private_key module/public_key)
 
 .PHONY: all all-flavors kernelsu apatch magisk debug release build clean installKsu installMagisk installAPatch install-flavor installKsuAndReboot installMagiskAndReboot installAPatchAndReboot analyzer
 
@@ -120,8 +120,7 @@ $(MODULE_DONE): $(LOADER_DONE) $(ZYGISKD_DONE) $(TREAT_WHEEL_DONE) $(MODULE_INPU
 $(ZIP_FILE): $(MODULE_DONE)
 	@mkdir -p $(ZIP_DIR)
 	@rm -f $@
-	@cd $(MODULE_OUT) && zip -q -r -9 -X $@ . -x '*.DS_Store' -x '*/.git/*' -x '*.swp' -x '*~'
-	@unzip -tq $@ >/dev/null
+	@python3 scripts/package.py $(MODULE_OUT) $@
 
 installKsu:
 	$(MAKE) ROOT_IMPL=ksu BUILD_DIR=$(CURDIR)/build/ksu release
