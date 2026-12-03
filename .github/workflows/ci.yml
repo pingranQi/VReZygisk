@@ -2,7 +2,7 @@ name: Untrusted CI
 
 on:
   push:
-    branches: [ feature/advanced-memory-runtime, feature/treat-wheel-port ]
+    branches: [ feature/advanced-memory-runtime, feature/treat-wheel-port, feature/release-package-optimization ]
   pull_request:
   merge_group:
   workflow_dispatch:
