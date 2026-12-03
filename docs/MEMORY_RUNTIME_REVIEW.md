@@ -76,8 +76,9 @@ KernelSU and APatch/Magisk flavors, PLTI, and CSOLoader.
   requested size from allocation time, which this linker-wrap setup does not
   currently do.
 - `tests/host/test_alloc.c` and `tests/host/run.sh`: added host regression
-  coverage for null-pointer realloc, failed realloc preservation, successful
-  growth/data preservation, zero-size delegation, and wrapper release. The
+  coverage for full usable-extent wiping, null free, null-pointer realloc,
+  failed realloc preservation, successful growth/data preservation, and
+  zero-size delegation. The
   test runner uses ASan/UBSan when the host compiler supports them and falls
   back to strict warning-enabled compilation otherwise.
 - `.github/workflows/ci.yml`: run the host allocator regression suite before
