@@ -146,7 +146,7 @@ static char *find_ksu_loop_source(void) {
   size_t capacity = 0;
   char *result = NULL;
   while (getline(&line, &capacity, fp) >= 0) {
-    char *separator = 0;
+    char *separator = strstr(line, " - ");
     if (separator == NULL) continue;
     *separator = 0;
 
@@ -186,7 +186,7 @@ static void free_mount_list(struct mount_list *list) {
 /* Parse one line without assuming optional mountinfo fields have fixed length. */
 static bool parse_mount_line(char *line, uint32_t flags,
                              struct mount_list *list, bool *critical_mount) {
-  char *separator = 0;
+  char *separator = strstr(line, " - ");
   if (separator == NULL) return false;
   *separator = 0;
 
