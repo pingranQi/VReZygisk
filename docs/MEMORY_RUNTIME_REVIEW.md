@@ -84,6 +84,17 @@ KernelSU and APatch/Magisk flavors, PLTI, and CSOLoader.
 - `.github/workflows/ci.yml`: run the host allocator regression suite before
   the NDK flavor build matrix.
 
+## Additional generic range-safety work
+
+- Added `loader/src/common/memory_range.h` with checked half-open range
+  validation and page-span calculation. It rejects zero-length ranges,
+  non-power-of-two page sizes, pointer/size arithmetic overflow, and invalid
+  output pointers. Outputs are written only after all checks succeed.
+- Added host regression coverage for aligned and unaligned ranges, page
+  boundary crossings, invalid page sizes, address-space overflow, and
+  unchanged outputs on failure. This helper is standalone and is not wired
+  into process-observation or mapping-replacement behavior.
+
 ## Proposed implementation sequence
 
 1. Add host-testable parsing and range-validation code with malformed-input,
@@ -101,10 +112,12 @@ KernelSU and APatch/Magisk flavors, PLTI, and CSOLoader.
 
 ## Validation gates
 
-- Compile both existing distribution flavors with the repository-pinned NDK. This branch update has not yet been built.
-- Host allocator regression tests were run locally with ASan/UBSan and passed.
-  The GitHub Actions CI integration has been committed but has not yet run on
-  this branch.
+- Both KernelSU and APatch distribution flavors compiled with the
+  repository-pinned Android NDK 30.0.16248370 in GitHub Actions run
+  `47090305183` (commit `73b73bb41631e7143aca989b97d1fb7b81063896`).
+  Both build jobs, archive-layout checks, and artifact uploads succeeded.
+- Allocator and checked memory-range host regression tests passed in the CI
+  host-test step. The range test was also run locally with ASan/UBSan.
 - Run host tests under ASan/UBSan where the code can be isolated from Android.
 - Run Android instrumentation/stress tests on API 25, API 29/30, API 31+,
   and at least one recent GKI device.
