@@ -104,8 +104,8 @@ enum rezygisk_options {
              that point.
 
            ReZygisk Umount System will not umount all root related mounts, read ReZygiskd
-             umount_root function in utils.c file to understand how it selects the ones
-             to umount.
+             mount_revert.c to understand how root-related mount traces are selected
+             and detached in the app-private mount namespace.
   */
   FORCE_DENYLIST_UNMOUNT = 0,
 

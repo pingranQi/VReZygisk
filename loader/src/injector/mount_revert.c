@@ -12,18 +12,13 @@
 #include <unistd.h>
 
 #include "logging.h"
+#include "module.h"
 
 #define MOUNTINFO_PATH "/proc/self/mountinfo"
 #define MODULE_ROOT "/adb/modules"
 #define MODULE_TARGET "/data/adb/modules"
 #define ADB_TARGET "/data/adb"
 #define PRODUCT_TARGET "/product"
-
-enum {
-  ROOT_APATCH = (1u << 28),
-  ROOT_KERNELSU = (1u << 29),
-  ROOT_MAGISK = (1u << 30)
-};
 
 struct mount_target {
   unsigned long id;
@@ -91,10 +86,10 @@ static bool path_is_or_below(const char *path, const char *prefix) {
 }
 
 static bool source_matches_root(uint32_t flags, const char *source) {
-  if ((flags & ROOT_APATCH) != 0) return strcmp(source, "APatch") == 0;
-  if ((flags & ROOT_MAGISK) != 0) return strcmp(source, "magisk") == 0;
+  if ((flags & PROCESS_ROOT_IS_APATCH) != 0) return strcmp(source, "APatch") == 0;
+  if ((flags & PROCESS_ROOT_IS_MAGISK) != 0) return strcmp(source, "magisk") == 0;
   if (strcmp(source, "YukiZygisk") == 0) return true;
-  if ((flags & ROOT_KERNELSU) != 0) {
+  if ((flags & PROCESS_ROOT_IS_KSU) != 0) {
     return strcmp(source, "KSU") == 0 ||
            strcmp(source, "YukiSU") == 0 ||
            strcmp(source, "kpatch") == 0;
@@ -227,7 +222,7 @@ static bool parse_mount_line(char *line, uint32_t flags,
                      (strstr(super_options, "/adb/modules") != NULL ||
                       strstr(super_options, "/data/adb/") != NULL);
 
-  bool ksu_loop = (flags & ROOT_KERNELSU) != 0 &&
+  bool ksu_loop = (flags & PROCESS_ROOT_IS_KSU) != 0 &&
                   list->ksu_loop_source != NULL &&
                   strcmp(source, list->ksu_loop_source) == 0;
   if (!module_root && !module_target && !adb_target && !root_source &&
@@ -249,7 +244,7 @@ bool revert_root_mounts(uint32_t process_flags) {
   bool critical_mount = false;
   bool complete = true;
 
-  if ((process_flags & ROOT_KERNELSU) != 0) {
+  if ((process_flags & PROCESS_ROOT_IS_KSU) != 0) {
     list.ksu_loop_source = find_ksu_loop_source();
     if (list.ksu_loop_source == NULL) {
       LOGW("mount revert: KernelSU loop source not found; matching module mount paths only");
