@@ -35,3 +35,15 @@ else
   echo "ASan/UBSan unavailable for memory-range tests; using strict build" >&2
   build_and_run test_memory_range "$ROOT_DIR/tests/host/test_memory_range.c"
 fi
+
+if "$CC_BIN" $CFLAGS -fsanitize=address,undefined -pthread \
+  "$ROOT_DIR/tests/host/test_resource_lifecycle.c" \
+  -o "$TMP_DIR/test_resource_lifecycle" 2>/dev/null; then
+  ASAN_OPTIONS=detect_leaks=1 "$TMP_DIR/test_resource_lifecycle"
+else
+  echo "ASan/UBSan unavailable for resource lifecycle tests; using strict build" >&2
+  "$CC_BIN" $CFLAGS -pthread \
+    "$ROOT_DIR/tests/host/test_resource_lifecycle.c" \
+    -o "$TMP_DIR/test_resource_lifecycle"
+  "$TMP_DIR/test_resource_lifecycle"
+fi
