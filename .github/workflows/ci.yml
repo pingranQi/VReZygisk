@@ -1,6 +1,8 @@
 name: Untrusted CI
 
 on:
+  push:
+    branches: [ feature/advanced-memory-runtime ]
   pull_request:
   merge_group:
   workflow_dispatch:
