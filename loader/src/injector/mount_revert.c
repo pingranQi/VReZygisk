@@ -16,6 +16,7 @@
 #define MOUNTINFO_PATH "/proc/self/mountinfo"
 #define MODULE_ROOT "/adb/modules"
 #define MODULE_TARGET "/data/adb/modules"
+#define ADB_TARGET "/data/adb"
 #define PRODUCT_TARGET "/product"
 
 enum {
@@ -92,6 +93,7 @@ static bool path_is_or_below(const char *path, const char *prefix) {
 static bool source_matches_root(uint32_t flags, const char *source) {
   if ((flags & ROOT_APATCH) != 0) return strcmp(source, "APatch") == 0;
   if ((flags & ROOT_MAGISK) != 0) return strcmp(source, "magisk") == 0;
+  if (strcmp(source, "YukiZygisk") == 0) return true;
   if ((flags & ROOT_KERNELSU) != 0) {
     return strcmp(source, "KSU") == 0 ||
            strcmp(source, "YukiSU") == 0 ||
@@ -209,6 +211,7 @@ static bool parse_mount_line(char *line, uint32_t flags,
   char *tail = separator + 3;
   char *filesystem = next_token(&tail);
   char *source = next_token(&tail);
+  char *super_options = next_token(&tail);
   if (filesystem == NULL || source == NULL) return false;
   (void)filesystem;
 
@@ -218,13 +221,17 @@ static bool parse_mount_line(char *line, uint32_t flags,
 
   bool module_root = path_is_or_below(root, MODULE_ROOT);
   bool module_target = path_is_or_below(target, MODULE_TARGET);
+  bool adb_target = path_is_or_below(target, ADB_TARGET);
   bool root_source = source_matches_root(flags, source);
-
+  bool super_trace = super_options != NULL &&
+                     (strstr(super_options, "/adb/modules") != NULL ||
+                      strstr(super_options, "/data/adb/") != NULL);
 
   bool ksu_loop = (flags & ROOT_KERNELSU) != 0 &&
                   list->ksu_loop_source != NULL &&
                   strcmp(source, list->ksu_loop_source) == 0;
-  if (!module_root && !module_target && !root_source && !ksu_loop) return true;
+  if (!module_root && !module_target && !adb_target && !root_source &&
+      !super_trace && !ksu_loop) return true;
 
   /* A /product root overlay can carry resources required by the Zygote.
    * Revert-only has no namespace-switch fallback, so abort before detaching
