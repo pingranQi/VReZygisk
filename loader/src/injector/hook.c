@@ -1235,8 +1235,9 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   /* WebView's dedicated zygote forks sandboxed renderer processes without
    * passing through the ordinary app-specialize path. Clean its private tree
    * here so those descendants cannot inherit the root mounts. */
-  bool is_webview_zygote = ctx->process != NULL &&
-                           strcmp(ctx->process, "webview_zygote") == 0;
+  bool is_webview_zygote = uid == 1053 ||
+                           (ctx->process != NULL &&
+                            strcmp(ctx->process, "webview_zygote") == 0);
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST ||
                      is_webview_zygote;
   if (in_denylist) {
