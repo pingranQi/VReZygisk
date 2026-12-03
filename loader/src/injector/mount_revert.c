@@ -41,9 +41,9 @@ static void decode_mount_field(char *value) {
   char *readp = value;
   char *writep = value;
 
-  while (*readp != '\0') {
-    if (readp[0] == '\\\\' && readp[1] != '\\0' &&
-        readp[2] != '\\0' && readp[3] != '\\0' &&
+  while (*readp != 0) {
+    if ((unsigned char)readp[0] == 92 && readp[1] != 0 &&
+        readp[2] != 0 && readp[3] != 0 &&
         readp[1] >= '0' && readp[1] <= '7' &&
         readp[2] >= '0' && readp[2] <= '7' &&
         readp[3] >= '0' && readp[3] <= '7') {
@@ -56,7 +56,7 @@ static void decode_mount_field(char *value) {
       *writep++ = *readp++;
     }
   }
-  *writep = '\0';
+  *writep = 0;
 }
 
 static char *next_token(char **cursor) {
@@ -146,9 +146,9 @@ static char *find_ksu_loop_source(void) {
   size_t capacity = 0;
   char *result = NULL;
   while (getline(&line, &capacity, fp) >= 0) {
-    char *separator = strstr(line, " - ");
+    char *separator = 0;
     if (separator == NULL) continue;
-    *separator = '\\0';
+    *separator = 0;
 
     char *cursor = line;
     (void)next_token(&cursor);
@@ -186,9 +186,9 @@ static void free_mount_list(struct mount_list *list) {
 /* Parse one line without assuming optional mountinfo fields have fixed length. */
 static bool parse_mount_line(char *line, uint32_t flags,
                              struct mount_list *list, bool *critical_mount) {
-  char *separator = strstr(line, " - ");
+  char *separator = 0;
   if (separator == NULL) return false;
-  *separator = '\0';
+  *separator = 0;
 
   char *cursor = line;
   char *id_text = next_token(&cursor);
