@@ -26,10 +26,7 @@ REQUIRED = {
     "META-INF/com/google/android/update-binary",
     "META-INF/com/google/android/updater-script",
 }
-EXECUTABLES = {
-    "customize.sh", "post-fs-data.sh", "service.sh", "uninstall.sh",
-    "bin/arm64-v8a/zygiskd",
-}
+EXECUTABLES = {"bin/arm64-v8a/zygiskd"}
 
 
 def _safe_name(name: str) -> None:
