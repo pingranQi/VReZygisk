@@ -164,27 +164,44 @@ void preServerSpecialize(void *mod_data, struct ServerSpecializeArgs *args) {
 void postAppSpecialize(void *mod_data, const struct AppSpecializeArgs *args) {
   (void)mod_data;
   (void)args;
-  if (g_active && cfd >= 0) {
+
+  bool safe_to_unload = !g_active;
+  if (g_active) {
     bool should_hide = (((flags & PROCESS_ON_DENYLIST) != 0 && g_state.disable_denylist_logic_inversion) ||
                         ((flags & PROCESS_ON_DENYLIST) == 0 && !g_state.disable_denylist_logic_inversion));
+
+    /*
+     * Atexit cleanup must succeed before unmapping this library. If disabled or
+     * unsupported by this Bionic build, keep the module mapped to avoid stale
+     * __cxa_atexit callbacks into unmapped code.
+     */
     if (should_hide && !g_state.disable_module_loading_traces_hiding)
-      (void)do_atexit_hiding(api_table, tw_env);
-    enum daemon_operations op = DAEMON_CHECK_POINT;
-    if (write_loop(cfd, &op, sizeof(op)) == (ssize_t)sizeof(op)) {
-      enum module_status status = MODULE_STATUS_HIDING;
-      if (write_loop(cfd, &status, sizeof(status)) == (ssize_t)sizeof(status)) {
-        uint32_t pid = (uint32_t)getpid();
-        (void)write_loop(cfd, &pid, sizeof(pid));
+      safe_to_unload = do_atexit_hiding(api_table, tw_env) != 0;
+
+    if (cfd >= 0) {
+      enum daemon_operations op = DAEMON_CHECK_POINT;
+      if (write_loop(cfd, &op, sizeof(op)) == (ssize_t)sizeof(op)) {
+        enum module_status status = MODULE_STATUS_HIDING;
+        if (write_loop(cfd, &status, sizeof(status)) == (ssize_t)sizeof(status)) {
+          uint32_t pid = (uint32_t)getpid();
+          (void)write_loop(cfd, &pid, sizeof(pid));
+        }
       }
+
+      op = DAEMON_GOODBYE;
+      (void)write_loop(cfd, &op, sizeof(op));
+      close(cfd);
+      cfd = -1;
     }
-    op = DAEMON_GOODBYE;
-    (void)write_loop(cfd, &op, sizeof(op));
-    close(cfd);
-    cfd = -1;
     g_active = false;
   }
-  /* ReZygisk unloads the plugin after post-specialize; no munmap hook required. */
-  api_table->setOption(api_table->impl, DLCLOSE_MODULE_LIBRARY);
+
+  if (safe_to_unload) {
+    /* ReZygisk unloads the plugin after post-specialize; no munmap hook required. */
+    api_table->setOption(api_table->impl, DLCLOSE_MODULE_LIBRARY);
+  } else {
+    LOGW("Keeping Treat Wheel mapped because atexit cleanup was disabled or unavailable");
+  }
 }
 
 void postServerSpecialize(void *mod_data, const struct ServerSpecializeArgs *args) {
