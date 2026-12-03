@@ -48,6 +48,7 @@ enum {
   DO_REVERT_UNMOUNT,
   SKIP_FD_SANITIZATION,
   APP_MOUNT_NAMESPACE_PRIVATE,
+  APP_MOUNT_REVERTED,
 
   FLAG_MAX
 };
@@ -1256,6 +1257,8 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
       LOGW("mount revert: skip cleanup because app namespace is not private");
     } else if (!revert_root_mounts(ctx->info_flags)) {
       LOGW("mount revert: cleanup incomplete for process %s", ctx->process);
+    } else {
+      FLAG_SET(ctx, APP_MOUNT_REVERTED);
     }
   }
 
@@ -1264,8 +1267,17 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
   rz_run_modules_post(ctx);
 
+  /* Bionic may retain a pre-revert getmntent() buffer across fork. Refresh it
+   * only after the current process has successfully detached its own traces. */
+  if (FLAG_GET(ctx, DO_REVERT_UNMOUNT) &&
+      FLAG_GET(ctx, APP_MOUNT_REVERTED) &&
+      !refresh_mount_table()) {
+    LOGW("Failed to refresh the process mount table after revert");
+  }
+
   /* Module mappings are only final after callbacks. Hide private /data/adb
-   * mappings in processes whose mount namespace was reverted. */
+   * mappings in processes selected for revert; this is independent of whether
+   * a mount detach was refused by the safety checks. */
   if (zygisk_module_length > 0 && FLAG_GET(ctx, DO_REVERT_UNMOUNT) &&
       !hide_module_maps(self_dev, self_ino)) {
     LOGW("Failed to hide private module mappings");

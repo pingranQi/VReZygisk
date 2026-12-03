@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include <sys/mount.h>
+#include <mntent.h>
 #include <unistd.h>
 
 #include "logging.h"
@@ -86,7 +87,8 @@ static bool path_is_or_below(const char *path, const char *prefix) {
 }
 
 static bool source_matches_root(uint32_t flags, const char *source) {
-  if ((flags & PROCESS_ROOT_IS_APATCH) != 0) return strcmp(source, "APatch") == 0;
+  if ((flags & PROCESS_ROOT_IS_APATCH) != 0)
+    return strcmp(source, "APatch") == 0 || strcmp(source, "kpatch") == 0;
   if ((flags & PROCESS_ROOT_IS_MAGISK) != 0) return strcmp(source, "magisk") == 0;
   if (strcmp(source, "YukiZygisk") == 0) return true;
   if ((flags & PROCESS_ROOT_IS_KSU) != 0) {
@@ -320,4 +322,26 @@ bool revert_root_mounts(uint32_t process_flags) {
        detached, list.count);
   free_mount_list(&list);
   return complete;
+}
+/* Refresh bionic's inherited getmntent() static buffer after mount changes.
+ * This must run in the app process, after detach, before application code can
+ * observe the stale Zygote snapshot. */
+bool refresh_mount_table(void) {
+  FILE *mounts = setmntent("/proc/self/mounts", "r");
+  if (mounts == NULL) {
+    PLOGE("mount revert: open /proc/self/mounts for refresh");
+    return false;
+  }
+
+  size_t lines = 0;
+  while (getmntent(mounts) != NULL) ++lines;
+
+  endmntent(mounts);
+  if (lines == 0) {
+    LOGW("mount revert: refreshed mount table is empty");
+    return false;
+  }
+
+  LOGV("mount revert: refreshed libc mount table (%zu entries)", lines);
+  return true;
 }
