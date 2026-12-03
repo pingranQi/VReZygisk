@@ -57,6 +57,20 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 PACKAGE.verify_archive(archive)
 
+    def test_rejects_symlink_entry_in_existing_archive(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            source = self._fixture(base / "module")
+            archive = base / "symlink.zip"
+            PACKAGE.create_archive(source, archive)
+            with zipfile.ZipFile(archive, "a") as zf:
+                info = zipfile.ZipInfo("payload-link")
+                info.create_system = 3
+                info.external_attr = (0o120777 << 16)
+                zf.writestr(info, b"module.prop")
+            with self.assertRaises(ValueError):
+                PACKAGE.verify_archive(archive)
+
 
 if __name__ == "__main__":
     unittest.main()
