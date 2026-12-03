@@ -64,8 +64,14 @@ def verify_archive(archive: Path) -> None:
         names = [item.filename for item in infos]
         if len(names) != len(set(names)):
             raise ValueError("archive contains duplicate paths")
-        for name in names:
-            _safe_name(name)
+        for info in infos:
+            _safe_name(info.filename)
+            mode = (info.external_attr >> 16) & 0xFFFF
+            file_type = stat.S_IFMT(mode)
+            if file_type == stat.S_IFLNK:
+                raise ValueError(f"archive contains a symbolic link: {info.filename}")
+            if file_type not in (0, stat.S_IFREG):
+                raise ValueError(f"archive contains a non-regular entry: {info.filename}")
         missing = REQUIRED.difference(names)
         if missing:
             raise ValueError("archive is missing required files: " + ", ".join(sorted(missing)))
