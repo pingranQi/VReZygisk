@@ -95,6 +95,11 @@ KernelSU and APatch/Magisk flavors, PLTI, and CSOLoader.
   unchanged outputs on failure. This helper is standalone and is not wired
   into process-observation or mapping-replacement behavior.
 
+- Extended `tests/host/test_memory_range.c` with 100,000 deterministic
+  property-style cases using a fixed LCG seed. The checks assert alignment,
+  coverage of the requested interval, and minimal page-span size. CI runs
+  this together with allocator and basic range tests.
+
 ## Proposed implementation sequence
 
 1. Add host-testable parsing and range-validation code with malformed-input,
