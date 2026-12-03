@@ -1,4 +1,6 @@
 #include <stdlib.h>
+#include <stdint.h>
+#include <pthread.h>
 #include <string.h>
 #include <fcntl.h>
 #include <dlfcn.h>
@@ -288,7 +290,7 @@ int do_custom_font_loading(struct api_table *api_table, JNIEnv *tw_env) {
       PLOGE("CFL: Read font cfd");
 
       for (size_t j = 0; j < i; j++) {
-        if (fonts_fds[j] == 0) continue;
+        if (fonts_fds[j] < 0) continue;
 
         close(fonts_fds[j]);
       }
@@ -331,7 +333,7 @@ int do_custom_font_loading(struct api_table *api_table, JNIEnv *tw_env) {
   }
 
   for (size_t i = 0; i < fonts_length; i++) {
-    if (fonts_fds[i] == 0) continue;
+    if (fonts_fds[i] < 0) continue;
 
     char tmp_file_path[PATH_MAX];
     snprintf(tmp_file_path, sizeof(tmp_file_path), "/proc/self/fd/%d", fonts_fds[i]);
@@ -417,28 +419,43 @@ struct AtExitArray {
 static size_t system_page_size = 0;
 
 static inline uintptr_t _page_start(uintptr_t addr) {
-  return addr & ~(system_page_size - 1);
+  return addr & ~((uintptr_t)system_page_size - 1u);
 }
 
-static inline uintptr_t _page_end(uintptr_t addr) {
-  return _page_start(addr + system_page_size - 1);
+static inline bool _page_end(uintptr_t addr, uintptr_t *out) {
+  uintptr_t mask = (uintptr_t)system_page_size - 1u;
+  if (addr > UINTPTR_MAX - mask) return false;
+  *out = (addr + mask) & ~mask;
+  return true;
 }
 
-void set_writable(struct AtExitArray *array, bool writable, size_t start_idx, size_t num_entries) {
-  if (array == NULL || array->array_ == NULL) return;
+static bool set_writable(struct AtExitArray *array, bool writable, size_t start_idx, size_t num_entries) {
+  if (array == NULL) return false;
+  if (num_entries == 0) return true;
+  if (array->array_ == NULL || system_page_size == 0) return false;
+  if (start_idx > SIZE_MAX / sizeof(struct AtExitEntry) ||
+      num_entries > SIZE_MAX / sizeof(struct AtExitEntry)) return false;
 
-  size_t start_byte = _page_start(start_idx * sizeof(struct AtExitEntry));
-  size_t stop_byte = _page_end((start_idx + num_entries) * sizeof(struct AtExitEntry));
-  size_t byte_len = stop_byte - start_byte;
+  size_t start_offset = start_idx * sizeof(struct AtExitEntry);
+  size_t span = num_entries * sizeof(struct AtExitEntry);
+  uintptr_t base = (uintptr_t)array->array_;
+  if (start_offset > UINTPTR_MAX - base) return false;
+  uintptr_t start_addr = base + start_offset;
+  if (span > UINTPTR_MAX - start_addr) return false;
+  uintptr_t end_addr = start_addr + span;
+  uintptr_t page_end = 0;
+  uintptr_t page_start = _page_start(start_addr);
+  if (!_page_end(end_addr, &page_end) || page_end <= page_start) return false;
 
   int prot = PROT_READ | (writable ? PROT_WRITE : 0);
-  if (mprotect((char *)array->array_ + start_byte, byte_len, prot) != 0) {
+  if (mprotect((void *)page_start, (size_t)(page_end - page_start), prot) != 0) {
     LOGE("Failed to mprotect atexit array: %s", strerror(errno));
-
-    return;
+    return false;
   }
 
-  LOGI("Atexit array set to %s writable from index %zu to %zu", writable ? "writable" : "read-only", start_idx, start_idx + num_entries - 1);
+  LOGD("Atexit array set to %s writable for [%p, %p)",
+       writable ? "read/write" : "read-only", (void *)page_start, (void *)page_end);
+  return true;
 }
 
 struct map_range {
@@ -458,6 +475,10 @@ int do_atexit_hiding(struct api_table *api_table, JNIEnv *tw_env) {
     return 0;
   }
   system_page_size = (size_t)new_system_page_size;
+  if ((system_page_size & (system_page_size - 1u)) != 0) {
+    LOGE("AH: Unexpected non-power-of-two page size: %zu", system_page_size);
+    return 0;
+  }
 
   struct elf_img *libc = elf_create("libc.so", NULL);
   if (!libc) {
@@ -487,10 +508,26 @@ int do_atexit_hiding(struct api_table *api_table, JNIEnv *tw_env) {
     return 0;
   }
 
-  pthread_mutex_lock(atexit_lock);
+  int lock_result = pthread_mutex_lock(atexit_lock);
+  if (lock_result != 0) {
+    LOGE("AH: Failed to lock atexit array: %s", strerror(lock_result));
+    elf_destroy(libc);
+    return 0;
+  }
 
-  set_writable(atexit_array, true, 0, atexit_array->size_);
   size_t old_size = atexit_array->size_;
+  if (old_size > atexit_array->capacity_ || (old_size != 0 && atexit_array->array_ == NULL)) {
+    LOGE("AH: Invalid atexit array bounds (size=%zu capacity=%zu)", old_size, atexit_array->capacity_);
+    pthread_mutex_unlock(atexit_lock);
+    elf_destroy(libc);
+    return 0;
+  }
+
+  if (!set_writable(atexit_array, true, 0, old_size)) {
+    pthread_mutex_unlock(atexit_lock);
+    elf_destroy(libc);
+    return 0;
+  }
 
   LOGD("AH: Found atexit array at %p with size %zu and capacity %zu", (void *)atexit_array->array_, atexit_array->size_, atexit_array->capacity_);
 
@@ -506,7 +543,9 @@ int do_atexit_hiding(struct api_table *api_table, JNIEnv *tw_env) {
         memmove(&atexit_array->array_[remove_index],  &atexit_array->array_[remove_index + 1],  (atexit_array->size_ - remove_index - 1) * sizeof(struct AtExitEntry));
 
       atexit_array->size_--;
-      atexit_array->total_appends_--;
+      memset(&atexit_array->array_[atexit_array->size_], 0, sizeof(struct AtExitEntry));
+      if (atexit_array->total_appends_ > 0) atexit_array->total_appends_--;
+      else LOGW("AH: atexit append counter was already zero");
 
       LOGD("AH: Removed atexit entry at index %zu, new size is %zu", remove_index, atexit_array->size_);
 
@@ -529,13 +568,13 @@ int do_atexit_hiding(struct api_table *api_table, JNIEnv *tw_env) {
     // LOGD("AH: Atexit entry at index %zu: func_ptr=%p (%s), arg=%p, dso_handle=%p", i - 1, (void *)entry->func_ptr, info.dli_fname, entry->arg, entry->dso_handle);
   }
 
-  size_t old_bytes = _page_end(old_size * sizeof(struct AtExitEntry));
-  size_t new_bytes = _page_end(atexit_array->size_ * sizeof(struct AtExitEntry));
-  if (new_bytes < old_bytes) {
-    madvise((char *)atexit_array->array_ + new_bytes, old_bytes - new_bytes, MADV_DONTNEED);
+  /* Restore every page made writable, including pages beyond the shortened size. */
+  if (!set_writable(atexit_array, false, 0, old_size)) {
+    LOGE("AH: Failed to restore atexit array page protections");
+    pthread_mutex_unlock(atexit_lock);
+    elf_destroy(libc);
+    return 0;
   }
-
-  set_writable(atexit_array, false, 0, atexit_array->size_);
 
   pthread_mutex_unlock(atexit_lock);
 
