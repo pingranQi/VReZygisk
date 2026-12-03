@@ -47,6 +47,7 @@ enum {
   SERVER_FORK_AND_SPECIALIZE,
   DO_REVERT_UNMOUNT,
   SKIP_FD_SANITIZATION,
+  APP_MOUNT_NAMESPACE_PRIVATE,
 
   FLAG_MAX
 };
@@ -1236,24 +1237,28 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   }
 
   /*
-   * Isolate this forked app before module pre-specialize callbacks. Detaching
-   * before callbacks preserves their ability to create app-local mounts while
-   * ensuring no unmount can propagate back into Zygote or sibling processes.
+   * Give every forked app its own mount tree before module callbacks. This
+   * prevents preAppSpecialize mount operations from modifying Zygote's tree.
    */
+  if (unshare(CLONE_NEWNS) == -1) {
+    PLOGE("mount revert: unshare private app namespace");
+  } else if (mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) == -1) {
+    PLOGE("mount revert: make app namespace slave");
+  } else {
+    FLAG_SET(ctx, APP_MOUNT_NAMESPACE_PRIVATE);
+  }
+
+  rz_run_modules_pre(ctx);
+
+  /* FORCE_DENYLIST_UNMOUNT can be requested by a module's pre callback. */
   if (FLAG_GET(ctx, DO_REVERT_UNMOUNT)) {
-    if (unshare(CLONE_NEWNS) == -1) {
-      PLOGE("mount revert: unshare private app namespace");
-    } else if (mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) == -1) {
-      PLOGE("mount revert: make app namespace slave");
+    if (!FLAG_GET(ctx, APP_MOUNT_NAMESPACE_PRIVATE)) {
+      LOGW("mount revert: skip cleanup because app namespace is not private");
     } else if (!revert_root_mounts(ctx->info_flags)) {
       LOGW("mount revert: cleanup incomplete for process %s", ctx->process);
     }
   }
 
-  rz_run_modules_pre(ctx);
-
-  /* The unshare hook performs in-place detachment after Android creates the
-   * child's private mount namespace. This keeps Zygote and sibling apps intact. */
 }
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
