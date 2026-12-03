@@ -1,6 +1,6 @@
 # Memory Runtime Porting Review
 
-Status: initial source audit; no runtime behavior changed by this document.
+Status: source audit plus allocator-wrapper ABI correction. Mapping behavior has not been changed.
 
 ## Baseline
 
@@ -55,14 +55,26 @@ KernelSU and APatch/Magisk flavors, PLTI, and CSOLoader.
 7. The parser must preserve paths containing spaces and the optional
    ` (deleted)` suffix, reject malformed records, and never act on a partial
    snapshot.
-8. Allocator wrappers must obey the allocator ABI: `realloc` failure must
-   preserve the old allocation; zero-size behavior must be intentional; and
-   wiping must not read beyond the allocation's guaranteed usable extent.
+8. Allocator wrappers must obey the allocator ABI. The original custom
+   `realloc` copied `malloc_usable_size()` bytes rather than the caller's
+   requested object size. The branch now delegates `realloc` to Bionic, which
+   preserves the platform's failure and zero-size semantics. `free` still
+   wipes only the allocator-reported usable extent using volatile stores.
 9. Native logging, error paths, and cleanup must not allocate recursively
    through the wrapped allocator.
 10. Runtime behavior needs device tests across API 25+, current Android
     releases, supported root backends, and kernels with differing executable
     memfd policies. CI success on one build flavor is not runtime proof.
+
+## Implemented on the working branch
+
+- `loader/src/injector/alloc.c`: replaced the custom `realloc` emulation with
+  `__real_realloc`; retained pre-free wiping through a volatile byte loop.
+  This avoids copying allocator slack bytes and delegates edge-case behavior
+  to Bionic. It does not guarantee wiping an old block moved internally by
+  `realloc`; guaranteeing that would require tracking each allocation's
+  requested size from allocation time, which this linker-wrap setup does not
+  currently do.
 
 ## Proposed implementation sequence
 
@@ -81,7 +93,7 @@ KernelSU and APatch/Magisk flavors, PLTI, and CSOLoader.
 
 ## Validation gates
 
-- Compile both existing distribution flavors with the repository-pinned NDK.
+- Compile both existing distribution flavors with the repository-pinned NDK. This branch update has not yet been built.
 - Run host tests under ASan/UBSan where the code can be isolated from Android.
 - Run Android instrumentation/stress tests on API 25, API 29/30, API 31+,
   and at least one recent GKI device.
