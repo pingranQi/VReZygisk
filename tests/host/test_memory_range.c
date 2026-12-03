@@ -48,10 +48,48 @@ static void test_reject_invalid_inputs(void) {
   assert(!memory_range_page_span(0x1000, 1, 0x1000, &start, NULL));
 }
 
+/*
+ * Deterministic property-style coverage. A fixed LCG seed makes failures
+ * reproducible in CI without introducing a fuzzing runtime dependency.
+ */
+static uint32_t next_random(uint32_t *state) {
+  *state = (*state * UINT32_C(1664525)) + UINT32_C(1013904223);
+  return *state;
+}
+
+static void test_page_span_properties(void) {
+  uint32_t state = UINT32_C(0x6d2b79f5);
+  const uintptr_t safe_limit = UINTPTR_MAX - (uintptr_t)0x200000;
+
+  for (size_t i = 0; i < 100000; ++i) {
+    const size_t page_shift = (size_t)(next_random(&state) % 16U);
+    const size_t page_size = (size_t)1U << page_shift;
+    const uintptr_t start =
+        (uintptr_t)(next_random(&state) % UINT32_C(0x1fffff));
+    const size_t length =
+        (size_t)(next_random(&state) % UINT32_C(0x10000)) + 1U;
+
+    if (start > safe_limit || length > (size_t)(safe_limit - start))
+      continue;
+
+    uintptr_t page_start = 0;
+    size_t page_length = 0;
+    assert(memory_range_page_span(start, length, page_size,
+                                  &page_start, &page_length));
+    assert((page_start & (uintptr_t)(page_size - 1U)) == 0);
+    assert((page_length & (page_size - 1U)) == 0);
+    assert(page_start <= start);
+    assert(page_length >= (size_t)(start - page_start) + length);
+    assert(page_length - page_size <
+           (size_t)(start - page_start) + length);
+  }
+}
+
 int main(void) {
   test_validity();
   test_page_span();
   test_reject_invalid_inputs();
+  test_page_span_properties();
   puts("memory range host tests: PASS");
   return 0;
 }
