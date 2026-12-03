@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import stat
 import sys
 import zipfile
@@ -29,11 +28,7 @@ REQUIRED = {
 }
 EXECUTABLES = {
     "customize.sh", "post-fs-data.sh", "service.sh", "uninstall.sh",
-    "verify.sh", "rezygisk.sh", "late-load.sh",
     "bin/arm64-v8a/zygiskd",
-    "lib/arm64-v8a/libzygisk.so",
-    "lib/arm64-v8a/libzygisk_ptrace.so",
-    "zygisk/arm64-v8a.so",
 }
 
 
