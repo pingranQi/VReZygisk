@@ -18,7 +18,7 @@
 #define MOUNTINFO_PATH "/proc/self/mountinfo"
 #define MODULE_ROOT "/adb/modules"
 #define MODULE_TARGET "/data/adb/modules"
-#define ADB_TARGET "/data/adb"
+#define ADB_TARGET_PREFIX "/data/adb/"
 #define PRODUCT_TARGET "/product"
 
 struct mount_target {
@@ -217,7 +217,7 @@ static bool parse_mount_line(char *line, uint32_t flags,
 
   bool module_root = path_is_or_below(root, MODULE_ROOT);
   bool module_target = path_is_or_below(target, MODULE_TARGET);
-  bool adb_target = path_is_or_below(target, ADB_TARGET);
+  bool adb_target = strncmp(target, ADB_TARGET_PREFIX, sizeof(ADB_TARGET_PREFIX) - 1) == 0;
   bool root_source = source_matches_root(source);
   bool super_trace = super_options != NULL &&
                      (strstr(super_options, "/adb/modules") != NULL ||
