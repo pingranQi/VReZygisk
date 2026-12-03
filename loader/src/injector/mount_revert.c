@@ -86,17 +86,16 @@ static bool path_is_or_below(const char *path, const char *prefix) {
          (path[n] == '\0' || path[n] == '/');
 }
 
-static bool source_matches_root(uint32_t flags, const char *source) {
-  if ((flags & PROCESS_ROOT_IS_APATCH) != 0)
-    return strcmp(source, "APatch") == 0 || strcmp(source, "kpatch") == 0;
-  if ((flags & PROCESS_ROOT_IS_MAGISK) != 0) return strcmp(source, "magisk") == 0;
-  if (strcmp(source, "YukiZygisk") == 0) return true;
-  if ((flags & PROCESS_ROOT_IS_KSU) != 0) {
-    return strcmp(source, "KSU") == 0 ||
-           strcmp(source, "YukiSU") == 0 ||
-           strcmp(source, "kpatch") == 0;
-  }
-  return false;
+static bool source_matches_root(const char *source) {
+  /* Source names are strong mount provenance markers. Match the union rather
+   * than trusting root-manager flags: vendor forks and mixed setups may report
+   * incomplete flags while retaining the original mount source. */
+  return strcmp(source, "magisk") == 0 ||
+         strcmp(source, "KSU") == 0 ||
+         strcmp(source, "YukiSU") == 0 ||
+         strcmp(source, "APatch") == 0 ||
+         strcmp(source, "kpatch") == 0 ||
+         strcmp(source, "YukiZygisk") == 0;
 }
 
 static bool append_target(struct mount_list *list, unsigned long id,
@@ -219,7 +218,7 @@ static bool parse_mount_line(char *line, uint32_t flags,
   bool module_root = path_is_or_below(root, MODULE_ROOT);
   bool module_target = path_is_or_below(target, MODULE_TARGET);
   bool adb_target = path_is_or_below(target, ADB_TARGET);
-  bool root_source = source_matches_root(flags, source);
+  bool root_source = source_matches_root(source);
   bool super_trace = super_options != NULL &&
                      (strstr(super_options, "/adb/modules") != NULL ||
                       strstr(super_options, "/data/adb/") != NULL);
