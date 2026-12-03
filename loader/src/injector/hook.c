@@ -8,6 +8,7 @@
 #include <regex.h>
 
 #include <sched.h>
+#include <errno.h>
 
 #include <dirent.h>
 #include <fcntl.h>
