@@ -1257,10 +1257,25 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
     FLAG_SET(ctx, APP_MOUNT_NAMESPACE_PRIVATE);
   }
 
+  /* DenyList cleanup must precede module pre-specialize callbacks. Modules
+   * may create app-local mounts there; detaching afterwards would discard
+   * mounts they intentionally prepared for the target process. */
+  bool revert_requested_before_modules = FLAG_GET(ctx, DO_REVERT_UNMOUNT);
+  if (revert_requested_before_modules) {
+    if (!FLAG_GET(ctx, APP_MOUNT_NAMESPACE_PRIVATE)) {
+      LOGW("mount revert: skip cleanup because app namespace is not private");
+    } else if (!revert_root_mounts(ctx->info_flags)) {
+      LOGW("mount revert: cleanup incomplete for process %s", ctx->process);
+    } else {
+      FLAG_SET(ctx, APP_MOUNT_REVERTED);
+    }
+  }
+
   rz_run_modules_pre(ctx);
 
-  /* FORCE_DENYLIST_UNMOUNT can be requested by a module's pre callback. */
-  if (FLAG_GET(ctx, DO_REVERT_UNMOUNT)) {
+  /* A module may request FORCE_DENYLIST_UNMOUNT for a process that was not
+   * initially on the DenyList. Its request is honored after its pre callback. */
+  if (!revert_requested_before_modules && FLAG_GET(ctx, DO_REVERT_UNMOUNT)) {
     if (!FLAG_GET(ctx, APP_MOUNT_NAMESPACE_PRIVATE)) {
       LOGW("mount revert: skip cleanup because app namespace is not private");
     } else if (!revert_root_mounts(ctx->info_flags)) {
