@@ -21,8 +21,10 @@ jobs:
           submodules: "recursive"
           fetch-depth: 0
 
-      - name: Host memory regression tests
-        run: sh tests/host/run.sh
+      - name: Host regression tests
+        run: |
+          sh tests/host/run.sh
+          python3 tests/host/test_package.py
 
       - name: Setup NDK_PATH
         run: |
@@ -39,7 +41,7 @@ jobs:
           set -euo pipefail
           for zipfile in build/${{ matrix.root_impl }}/out/*-release.zip build/${{ matrix.root_impl }}/out/*-debug.zip; do
             test -f "$zipfile"
-            unzip -tq "$zipfile"
+            python3 scripts/package.py --verify "$zipfile"
             description=$(unzip -p "$zipfile" module.prop | grep "^description=" | cut -d= -f2-)
             test -n "$description" || { echo "module.prop description is empty: $zipfile"; exit 1; }
             listing=$(unzip -Z1 "$zipfile")
