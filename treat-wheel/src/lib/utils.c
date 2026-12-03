@@ -79,7 +79,7 @@ struct mountsinfo *parse_mountinfo(const char *filename) {
     if (!fp) {
       LOGE("Open %s failed with %d: %s", filename, errno, strerror(errno));
 
-      return NULL;
+      _exit(EXIT_FAILURE);
     }
 
     char line[4096 * 2];
@@ -117,7 +117,7 @@ struct mountsinfo *parse_mountinfo(const char *filename) {
         close(write_fd);                                            \
         close(read_fd);                                             \
                                                                     \
-        return NULL;                                                \
+        _exit(EXIT_FAILURE);                                                \
       }
 
       #define WRITE_STRING_AND_ASSURE(var, len)                                                  \
@@ -130,7 +130,7 @@ struct mountsinfo *parse_mountinfo(const char *filename) {
           close(write_fd);                                                                       \
           close(read_fd);                                                                        \
                                                                                                  \
-          return NULL;                                                                           \
+          _exit(EXIT_FAILURE);                                                                           \
         }                                                                                        \
                                                                                                  \
         if (var ## _len != 0) {                                                                  \
@@ -142,7 +142,7 @@ struct mountsinfo *parse_mountinfo(const char *filename) {
             close(write_fd);                                                                     \
             close(read_fd);                                                                      \
                                                                                                  \
-            return NULL;                                                                         \
+            _exit(EXIT_FAILURE);                                                                         \
           }                                                                                      \
         }
 
@@ -171,7 +171,7 @@ struct mountsinfo *parse_mountinfo(const char *filename) {
         close(write_fd);
         close(read_fd);
 
-        return NULL;
+        _exit(EXIT_FAILURE);
       }
 
       WRITE_AND_ASSURE(id);
