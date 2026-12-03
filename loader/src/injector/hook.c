@@ -7,6 +7,8 @@
 #include <link.h>
 #include <regex.h>
 
+#include <sched.h>
+
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -22,6 +24,7 @@
 #include "daemon.h"
 #include "hook.h"
 #include "hiding.h"
+#include "mount_revert.h"
 #include "misc.h"
 #include "module.h"
 
@@ -43,6 +46,7 @@ enum {
   SERVER_FORK_AND_SPECIALIZE,
   DO_REVERT_UNMOUNT,
   SKIP_FD_SANITIZATION,
+  MOUNT_REVERT_ATTEMPTED,
 
   FLAG_MAX
 };
@@ -194,42 +198,6 @@ static void jni_hook_list_add(const char *class_name, JNINativeMethod *methods, 
   jni_hook_list_count++;
 }
 
-static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
-  char ns_path[PATH_MAX];
-  if (!rezygiskd_update_mns(mns_state, ns_path, sizeof(ns_path))) {
-    PLOGE("Failed to update mount namespace");
-
-    return false;
-  }
-
-  if (dry_run) return true;
-
-  int updated_ns = open(ns_path, O_RDONLY);
-  if (updated_ns == -1) {
-    PLOGE("Failed to open mount namespace [%s]", ns_path);
-
-    return false;
-  }
-
-  char *mns_state_str = "unknown";
-  if (mns_state == Clean) mns_state_str = "clean";
-  if (mns_state == Mounted) mns_state_str = "mounted";
-
-  LOGD("set mount namespace to [%s] fd=[%d]: %s", ns_path, updated_ns, mns_state_str);
-
-  if (setns(updated_ns, CLONE_NEWNS) == -1) {
-    PLOGE("Failed to set mount namespace [%s]", ns_path);
-
-    close(updated_ns);
-
-    return false;
-  }
-
-  close(updated_ns);
-
-  return true;
-}
-
 /* INFO: Hook function declarations */
 #define DCL_HOOK_FUNC(ret, func, ...) \
   ret (*old_##func)(__VA_ARGS__);     \
@@ -242,6 +210,30 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
 */
 DCL_HOOK_FUNC(int, fork) {
   return (g_ctx && g_ctx->pid >= 0) ? g_ctx->pid : old_fork();
+}
+
+/*
+ * Android creates an app-private mount namespace in the child during
+ * specialization. Revert only after the real unshare succeeds; never detach
+ * mounts from the shared Zygote namespace.
+ */
+DCL_HOOK_FUNC(int, unshare, int flags) {
+  int result = old_unshare(flags);
+  int saved_errno = errno;
+
+  if (result == 0 && (flags & CLONE_NEWNS) != 0 && g_ctx != NULL &&
+      FLAG_GET(g_ctx, APP_SPECIALIZE) &&
+      FLAG_GET(g_ctx, DO_REVERT_UNMOUNT) &&
+      !FLAG_GET(g_ctx, MOUNT_REVERT_ATTEMPTED) &&
+      !FLAG_GET(g_ctx, SERVER_FORK_AND_SPECIALIZE)) {
+    FLAG_SET(g_ctx, MOUNT_REVERT_ATTEMPTED);
+    if (!revert_root_mounts(g_ctx->info_flags)) {
+      LOGW("Revert-only mount cleanup incomplete for pid %d", getpid());
+    }
+  }
+
+  errno = saved_errno;
+  return result;
 }
 
 /* INFO: file_path is a std::string in the actual class. We represent it as opaque bytes. */
@@ -1255,13 +1247,6 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
              are going to execute it later, as the app will be in the
              denylist.
   */
-  if ((ctx->info_flags & PROCESS_IS_FIRST_STARTED) == PROCESS_IS_FIRST_STARTED &&
-      (ctx->info_flags & PROCESS_ON_DENYLIST) == 0 &&
-      (ctx->info_flags & PROCESS_IS_MANAGER) == 0
-  ) {
-    update_mnt_ns(Clean, true);
-  }
-
   if ((ctx->info_flags & PROCESS_IS_MANAGER) == PROCESS_IS_MANAGER) {
     LOGD("Manager process detected. Notifying that Zygisk has been enabled.");
 
@@ -1294,7 +1279,6 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
   if (in_denylist) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
-    update_mnt_ns(Clean, false);
   }
 
   /* INFO: Executed after setns to ensure a module can update the mounts of an
@@ -1310,8 +1294,8 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
               modules are loaded and executed, so that the modules can have
               the chance to request it.
   */
-  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
-    update_mnt_ns(Clean, false);
+  /* The unshare hook performs in-place detachment after Android creates the
+   * child's private mount namespace. This keeps Zygote and sibling apps intact. */
 }
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
@@ -1503,6 +1487,7 @@ void hook_functions(void) {
   plti_add_lib(&plti_ctx, "libandroid_runtime.so");
 
   PLT_HOOK_REGISTER("libandroid_runtime.so", fork, false);
+  PLT_HOOK_REGISTER("libandroid_runtime.so", unshare, false);
   PLT_HOOK_REGISTER("libandroid_runtime.so", strdup, false);
   PLT_HOOK_REGISTER("libandroid_runtime.so", property_get, false);
   PLT_HOOK_REGISTER_SYM("libandroid_runtime.so", "_ZNK18FileDescriptorInfo14ReopenOrDetach", _ZNK18FileDescriptorInfo14ReopenOrDetach, true);
@@ -1529,6 +1514,7 @@ static void hook_unloader(void) {
 
 static void unhook_functions(void) {
   PLT_HOOK_UNREGISTER("libandroid_runtime.so", fork, false);
+  PLT_HOOK_UNREGISTER("libandroid_runtime.so", unshare, false);
   PLT_HOOK_UNREGISTER("libandroid_runtime.so", strdup, false);
   PLT_HOOK_UNREGISTER_SYM("libandroid_runtime.so", "_ZNK18FileDescriptorInfo14ReopenOrDetach", _ZNK18FileDescriptorInfo14ReopenOrDetach, true);
   PLT_HOOK_UNREGISTER("libart.so", pthread_attr_setstacksize, false);
