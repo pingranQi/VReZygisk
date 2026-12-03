@@ -56,8 +56,8 @@ jobs:
           apatch_zip=(build/apatch/out/ReZygisk-APatch-*-release.zip)
           test -f "${ksu_zip[0]}"
           test -f "${apatch_zip[0]}"
-          unzip -tq "${ksu_zip[0]}"
-          unzip -tq "${apatch_zip[0]}"
+          python3 scripts/package.py --verify "${ksu_zip[0]}"
+          python3 scripts/package.py --verify "${apatch_zip[0]}"
           ! unzip -Z1 "${apatch_zip[0]}" | grep -qx 'late-load.sh'
 
       - name: Generate update channels
