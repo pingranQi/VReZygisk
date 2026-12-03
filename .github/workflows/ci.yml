@@ -19,6 +19,9 @@ jobs:
           submodules: "recursive"
           fetch-depth: 0
 
+      - name: Host allocator regression tests
+        run: sh tests/host/run.sh
+
       - name: Setup NDK_PATH
         run: |
           echo "NDK_PATH=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV
