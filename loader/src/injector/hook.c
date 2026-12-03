@@ -146,6 +146,7 @@ size_t zygisk_module_length = 0;
 
 static bool should_unmap_zygisk = false;
 static bool enable_unloader = false;
+static bool unshare_hook_installed = false;
 
 /* INFO: Helper function to add to PLT hook list */
 static bool plt_hook_list_add(const char *lib_path, const char *symbol, void *new_func, void **backup) {
@@ -1487,7 +1488,8 @@ void hook_functions(void) {
   plti_add_lib(&plti_ctx, "libandroid_runtime.so");
 
   PLT_HOOK_REGISTER("libandroid_runtime.so", fork, false);
-  PLT_HOOK_REGISTER("libandroid_runtime.so", unshare, false);
+  unshare_hook_installed = PLT_HOOK_REGISTER("libandroid_runtime.so", unshare, false);
+  if (!unshare_hook_installed) LOGW("unshare hook unavailable; revert-only mount cleanup is inactive");
   PLT_HOOK_REGISTER("libandroid_runtime.so", strdup, false);
   PLT_HOOK_REGISTER("libandroid_runtime.so", property_get, false);
   PLT_HOOK_REGISTER_SYM("libandroid_runtime.so", "_ZNK18FileDescriptorInfo14ReopenOrDetach", _ZNK18FileDescriptorInfo14ReopenOrDetach, true);
@@ -1514,7 +1516,10 @@ static void hook_unloader(void) {
 
 static void unhook_functions(void) {
   PLT_HOOK_UNREGISTER("libandroid_runtime.so", fork, false);
-  PLT_HOOK_UNREGISTER("libandroid_runtime.so", unshare, false);
+  if (unshare_hook_installed) {
+    PLT_HOOK_UNREGISTER("libandroid_runtime.so", unshare, false);
+    unshare_hook_installed = false;
+  }
   PLT_HOOK_UNREGISTER("libandroid_runtime.so", strdup, false);
   PLT_HOOK_UNREGISTER_SYM("libandroid_runtime.so", "_ZNK18FileDescriptorInfo14ReopenOrDetach", _ZNK18FileDescriptorInfo14ReopenOrDetach, true);
   PLT_HOOK_UNREGISTER("libart.so", pthread_attr_setstacksize, false);
