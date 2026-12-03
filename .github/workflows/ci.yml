@@ -1,6 +1,8 @@
 name: Untrusted CI
 
 on:
+  push:
+    branches: [ feature/advanced-memory-runtime ]
   pull_request:
   merge_group:
   workflow_dispatch:
@@ -18,6 +20,9 @@ jobs:
         with:
           submodules: "recursive"
           fetch-depth: 0
+
+      - name: Host memory regression tests
+        run: sh tests/host/run.sh
 
       - name: Setup NDK_PATH
         run: |
