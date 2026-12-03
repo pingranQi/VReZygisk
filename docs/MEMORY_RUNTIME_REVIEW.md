@@ -1,0 +1,92 @@
+# Memory Runtime Porting Review
+
+Status: initial source audit; no runtime behavior changed by this document.
+
+## Baseline
+
+Target: `pingranQi/Vrezygisk`, branch `main`, base commit
+`e22dc4ccadd68dd970ceac6f4991ec78d322c20b`.
+
+The target already contains a post-specialization maps-replacement implementation in
+`loader/src/injector/hiding.c` and allocator wrappers in
+`loader/src/injector/alloc.c`. This is not a clean upstream Zygisk Next baseline:
+the README documents ARM64-only builds, API 25+, NDK r30 LTS, C core code,
+KernelSU and APatch/Magisk flavors, PLTI, and CSOLoader.
+
+## Reference-source observations
+
+- YukiZygisk: Apache-2.0. Its `process_maps.cpp/.hpp` provides a strict,
+  bounded-field parser for `/proc/self/maps`, validates permissions and
+  address ordering, and discards partial snapshots on parse/allocation/read
+  errors. This is a useful parser-quality reference; it is not a license to
+  transplant unrelated implementation details without preserving notices.
+- OnyxZygisk: AGPL-3.0. Its `clean.cpp` contains several independent runtime
+  cleanup mechanisms. Its virtual-map replacement routine illustrates why
+  replacement, permission restoration, and mapping lifetime need explicit
+  error handling; it must not be treated as a drop-in component.
+- VexZygisk: source includes a C implementation of map selection and
+  replacement. Its comments emphasize exact path identity, private mappings,
+  device checks, and avoiding mutation while a maps stream is being traversed.
+- NyaZygisk: source includes a C++ cleanup implementation and a different
+  build/dependency layout. Its CFI-shadow and runtime cleanup code is not
+  directly portable into this C18 target.
+
+## Correctness risks to resolve before changing runtime behavior
+
+1. A maps snapshot can become stale before a mapping is changed. Every selected
+   range must be revalidated immediately before an operation; a failed or
+   partial validation must abort the pass.
+2. Replacing a mapping while another thread executes or reads it can crash the
+   process. The call site must establish and document a safe lifecycle point;
+   a post-specialization callback alone is not proof that all relevant threads
+   are quiescent on every supported Android build.
+3. Every temporary mapping and descriptor needs a single, explicit owner.
+   Success and failure paths must distinguish whether `mremap(MREMAP_FIXED)`
+   consumed the source mapping.
+4. Permission changes must be transactional. If a temporary permission change
+   succeeds and a later step fails, restore the original protection and report
+   restoration failure separately.
+5. Page alignment, arithmetic overflow, zero-length ranges, and address-space
+   bounds must be checked before `mmap`, `mprotect`, `mremap`, or
+   `ftruncate`.
+6. Executable mappings must follow W^X policy and Android kernel/SELinux
+   behavior. Do not assume `MFD_EXEC`, executable memfd mappings, or anonymous
+   executable mappings are universally available.
+7. The parser must preserve paths containing spaces and the optional
+   ` (deleted)` suffix, reject malformed records, and never act on a partial
+   snapshot.
+8. Allocator wrappers must obey the allocator ABI: `realloc` failure must
+   preserve the old allocation; zero-size behavior must be intentional; and
+   wiping must not read beyond the allocation's guaranteed usable extent.
+9. Native logging, error paths, and cleanup must not allocate recursively
+   through the wrapped allocator.
+10. Runtime behavior needs device tests across API 25+, current Android
+    releases, supported root backends, and kernels with differing executable
+    memfd policies. CI success on one build flavor is not runtime proof.
+
+## Proposed implementation sequence
+
+1. Add host-testable parsing and range-validation code with malformed-input,
+   overflow, ordering, deleted-path, and whitespace cases.
+2. Add a mapping transaction abstraction for ordinary anonymous mappings:
+   acquire, copy, protect, commit, rollback, and release. Keep it independent
+   from process-observation or concealment behavior.
+3. Add runtime precondition checks and a no-op/diagnostic mode so device
+   compatibility can be measured without replacing live mappings.
+4. Add stress tests for concurrent map changes, partial failures, allocation
+   failures, and repeated invocation.
+5. Only after those tests pass, review any runtime integration separately.
+6. Keep each upstream reference's license and attribution in a provenance
+   record; do not copy code across incompatible terms.
+
+## Validation gates
+
+- Compile both existing distribution flavors with the repository-pinned NDK.
+- Run host tests under ASan/UBSan where the code can be isolated from Android.
+- Run Android instrumentation/stress tests on API 25, API 29/30, API 31+,
+  and at least one recent GKI device.
+- Capture logcat and kernel AVC denials for failures.
+- Verify that failed operations leave the original mapping and protections
+  intact, and that no descriptor or temporary VMA leaks remain.
+- Do not describe the work as complete until the build matrix and device tests
+  have actually run.
