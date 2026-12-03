@@ -66,7 +66,7 @@ Use Android NDK r30 LTS (`30.0.16248370`):
 - `make all-flavors` — build both distribution packages.
 - `make installAPatch` / `make installMagisk` — install the same APatch/Magisk archive through the selected manager CLI.
 
-The KernelSU and APatch/Magisk builds use isolated caches under `build/ksu` and `build/apatch`. Release archives use maximum ZIP compression, exclude filesystem metadata, and are checked with `unzip -t`. Pushing a `v*` tag publishes both archives and refreshes the independent `update.json` / `update-apatch.json` channels.
+The KernelSU and APatch/Magisk builds use isolated caches under `build/ksu` and `build/apatch`. Release archives are built by `scripts/package.py`: entries are sorted, timestamps are normalized, Unix permission bits are retained, symlinks and unsafe paths are rejected, and the completed ZIP is CRC- and layout-validated. The same validator runs in CI and before publishing a release. Pushing a `v*` tag publishes both archives and refreshes the independent `update.json` / `update-apatch.json` channels.
 
 ## Late load
 
