@@ -1,0 +1,9 @@
+ignoring=false
+disable_prop_spoofing=false
+disable_gsi_hiding=false
+disable_zygote_mountinfo_leak_fixing=false
+disable_revanced_mounts_umount=false
+disable_custom_font_loading=false
+disable_denylist_logic_inversion=false
+disable_module_loading_traces_hiding=false
+disable_frida_traces_hiding=false

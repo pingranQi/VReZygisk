@@ -33,6 +33,8 @@ endif
 
 LOADER_DONE = $(OBJ_DIR)/loader/.done
 ZYGISKD_DONE = $(OBJ_DIR)/zygiskd/.done
+TREAT_WHEEL_DONE = $(OBJ_DIR)/treat-wheel/.done
+TREAT_WHEEL_INPUTS = treat-wheel/Makefile $(shell find treat-wheel/src -type f | sort)
 MODULE_DONE = $(BUILD_DIR)/module-$(BUILD_TYPE).done
 LOADER_INPUTS = common.mk loader/Makefile $(shell find loader/src -type f | sort)
 ZYGISKD_INPUTS = common.mk zygiskd/Makefile $(shell find zygiskd/src -type f | sort) $(shell find loader/src/include -type f 2>/dev/null | sort)
@@ -70,7 +72,12 @@ $(ZYGISKD_DONE): $(ZYGISKD_INPUTS)
 	@mkdir -p $(dir $@)
 	@touch $@
 
-$(MODULE_DONE): $(LOADER_DONE) $(ZYGISKD_DONE) $(MODULE_INPUTS)
+$(TREAT_WHEEL_DONE): $(TREAT_WHEEL_INPUTS)
+	$(MAKE) -C treat-wheel BUILD_TYPE=$(BUILD_TYPE) BUILD_DIR=$(BUILD_DIR) ARCH=arm64-v8a NDK_PATH=$(NDK_PATH)
+	@mkdir -p $(dir $@)
+	@touch $@
+
+$(MODULE_DONE): $(LOADER_DONE) $(ZYGISKD_DONE) $(TREAT_WHEEL_DONE) $(MODULE_INPUTS)
 	@rm -rf $(MODULE_OUT)
 	@mkdir -p $(MODULE_OUT)/META-INF/com/google/android
 	@cp module/src/META-INF/com/google/android/update-binary module/src/META-INF/com/google/android/updater-script $(MODULE_OUT)/META-INF/com/google/android/
@@ -99,6 +106,9 @@ $(MODULE_DONE): $(LOADER_DONE) $(ZYGISKD_DONE) $(MODULE_INPUTS)
 	@cp $(OBJ_DIR)/zygiskd/arm64-v8a/zygiskd $(MODULE_OUT)/bin/arm64-v8a/zygiskd
 	@cp $(OBJ_DIR)/loader/arm64-v8a/stripped/libzygisk.so $(MODULE_OUT)/lib/arm64-v8a/libzygisk.so
 	@cp $(OBJ_DIR)/loader/arm64-v8a/stripped/libzygisk_ptrace.so $(MODULE_OUT)/lib/arm64-v8a/libzygisk_ptrace.so
+	@mkdir -p $(MODULE_OUT)/zygisk $(MODULE_OUT)/treat_wheel
+	@cp $(OBJ_DIR)/treat-wheel/arm64-v8a/libtreatwheel.so $(MODULE_OUT)/zygisk/arm64-v8a.so
+	@cp module/src/treat_wheel/state $(MODULE_OUT)/treat_wheel/state
 	@if [ -f module/private_key ] && [ -f module/public_key ]; then \
 		python3 scripts/sign.py $(MODULE_OUT) module/private_key module/public_key; \
 	else \

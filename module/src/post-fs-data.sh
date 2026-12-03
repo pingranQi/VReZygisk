@@ -9,6 +9,15 @@ fi
 
 cd "$MODDIR"
 
+# Preserve Treat Wheel settings across module updates.
+TW_CONFIG_DIR=/data/adb/treat_wheel
+mkdir -p "$TW_CONFIG_DIR"
+if [ ! -f "$TW_CONFIG_DIR/state" ] && [ -f "$MODDIR/treat_wheel/state" ]; then
+  cp "$MODDIR/treat_wheel/state" "$TW_CONFIG_DIR/state"
+fi
+chmod 600 "$TW_CONFIG_DIR/state" 2>/dev/null || true
+
+
 # Magisk compatibility: trigger classic Zygisk module lifecycle scripts.
 if [ -n "$(which magisk 2>/dev/null || true)" ]; then
   for file in ../*; do
