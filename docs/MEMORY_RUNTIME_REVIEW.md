@@ -75,6 +75,13 @@ KernelSU and APatch/Magisk flavors, PLTI, and CSOLoader.
   `realloc`; guaranteeing that would require tracking each allocation's
   requested size from allocation time, which this linker-wrap setup does not
   currently do.
+- `tests/host/test_alloc.c` and `tests/host/run.sh`: added host regression
+  coverage for null-pointer realloc, failed realloc preservation, successful
+  growth/data preservation, zero-size delegation, and wrapper release. The
+  test runner uses ASan/UBSan when the host compiler supports them and falls
+  back to strict warning-enabled compilation otherwise.
+- `.github/workflows/ci.yml`: run the host allocator regression suite before
+  the NDK flavor build matrix.
 
 ## Proposed implementation sequence
 
@@ -94,6 +101,9 @@ KernelSU and APatch/Magisk flavors, PLTI, and CSOLoader.
 ## Validation gates
 
 - Compile both existing distribution flavors with the repository-pinned NDK. This branch update has not yet been built.
+- Host allocator regression tests were run locally with ASan/UBSan and passed.
+  The GitHub Actions CI integration has been committed but has not yet run on
+  this branch.
 - Run host tests under ASan/UBSan where the code can be isolated from Android.
 - Run Android instrumentation/stress tests on API 25, API 29/30, API 31+,
   and at least one recent GKI device.
