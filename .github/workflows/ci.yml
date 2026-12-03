@@ -21,7 +21,7 @@ jobs:
           submodules: "recursive"
           fetch-depth: 0
 
-      - name: Host allocator regression tests
+      - name: Host memory regression tests
         run: sh tests/host/run.sh
 
       - name: Setup NDK_PATH
