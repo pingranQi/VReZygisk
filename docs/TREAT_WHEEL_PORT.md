@@ -2,7 +2,7 @@
 
 Upstream: https://github.com/PerformanC/Treat-Wheel-Zygisk  
 Imported revision: `bed0c0a973503b1aef5f9324ec13dceabc0a8262`  
-License: AGPL-3.0-or-later. The upstream LICENSE and NOTICE are retained in this directory.
+License: AGPL-3.0. The upstream LICENSE and NOTICE are retained in this directory.
 
 ## Integration
 
@@ -14,7 +14,7 @@ companion entry is served by the existing ReZygisk companion process.
 The upstream `/proc/self/maps` parser, maps data structures, maps hiding
 routine, and constructor-time maps scan are deliberately excluded. The plugin
 uses ReZygisk's `DLCLOSE_MODULE_LIBRARY` lifecycle option after post-specialize
-instead of the upstream munmap interception/self-unmap sequence.
+instead of the upstream munmap interception/self-unmap sequence. The plugin is only unloaded after a successful atexit cleanup; if that cleanup is disabled or unavailable, it remains mapped to avoid dangling callbacks.
 
 ## Ported runtime features
 
