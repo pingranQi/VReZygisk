@@ -42,6 +42,8 @@ static void test_reject_invalid_inputs(void) {
   assert(!memory_range_page_span(0x1000, 1, 3, &start, &length));
   assert(!memory_range_page_span(0x1000, 0, 0x1000, &start, &length));
   assert(!memory_range_page_span(UINTPTR_MAX, 1, 0x1000, &start, &length));
+  assert(!memory_range_page_span(UINTPTR_MAX - 1, 1, 0x1000, &start, &length));
+  assert(start == 0x55 && length == 0x66); /* failure leaves outputs untouched */
   assert(!memory_range_page_span(0x1000, 1, 0x1000, NULL, &length));
   assert(!memory_range_page_span(0x1000, 1, 0x1000, &start, NULL));
 }
