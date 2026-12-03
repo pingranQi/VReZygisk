@@ -42,7 +42,8 @@ static void decode_mount_field(char *value) {
   char *writep = value;
 
   while (*readp != '\0') {
-    if (readp[0] == '\\' &&
+    if (readp[0] == '\\\\' && readp[1] != '\\0' &&
+        readp[2] != '\\0' && readp[3] != '\\0' &&
         readp[1] >= '0' && readp[1] <= '7' &&
         readp[2] >= '0' && readp[2] <= '7' &&
         readp[3] >= '0' && readp[3] <= '7') {
@@ -136,6 +137,45 @@ static int compare_mount_id_desc(const void *lhs, const void *rhs) {
   return 0;
 }
 
+
+static char *find_ksu_loop_source(void) {
+  FILE *fp = fopen(MOUNTINFO_PATH, "re");
+  if (fp == NULL) return NULL;
+
+  char *line = NULL;
+  size_t capacity = 0;
+  char *result = NULL;
+  while (getline(&line, &capacity, fp) >= 0) {
+    char *separator = strstr(line, " - ");
+    if (separator == NULL) continue;
+    *separator = '\\0';
+
+    char *cursor = line;
+    (void)next_token(&cursor);
+    (void)next_token(&cursor);
+    (void)next_token(&cursor);
+    (void)next_token(&cursor);
+    char *target = next_token(&cursor);
+    if (target == NULL) continue;
+    decode_mount_field(target);
+    if (strcmp(target, MODULE_TARGET) != 0) continue;
+
+    char *tail = separator + 3;
+    (void)next_token(&tail);
+    char *source = next_token(&tail);
+    if (source == NULL) continue;
+    decode_mount_field(source);
+    if (strncmp(source, "/dev/block/loop", sizeof("/dev/block/loop") - 1) == 0) {
+      result = strdup(source);
+      break;
+    }
+  }
+
+  free(line);
+  fclose(fp);
+  return result;
+}
+
 static void free_mount_list(struct mount_list *list) {
   for (size_t i = 0; i < list->count; ++i) free(list->items[i].path);
   free(list->items);
@@ -180,16 +220,6 @@ static bool parse_mount_line(char *line, uint32_t flags,
   bool module_target = path_is_or_below(target, MODULE_TARGET);
   bool root_source = source_matches_root(flags, source);
 
-  if ((flags & ROOT_KERNELSU) != 0 &&
-      strcmp(target, MODULE_TARGET) == 0 &&
-      strncmp(source, "/dev/block/loop", sizeof("/dev/block/loop") - 1) == 0 &&
-      list->ksu_loop_source == NULL) {
-    list->ksu_loop_source = strdup(source);
-    if (list->ksu_loop_source == NULL) {
-      PLOGE("mount revert: duplicate KernelSU loop source");
-      return false;
-    }
-  }
 
   bool ksu_loop = (flags & ROOT_KERNELSU) != 0 &&
                   list->ksu_loop_source != NULL &&
@@ -211,6 +241,13 @@ bool revert_root_mounts(uint32_t process_flags) {
   struct mount_list list = {0};
   bool critical_mount = false;
   bool complete = true;
+
+  if ((process_flags & ROOT_KERNELSU) != 0) {
+    list.ksu_loop_source = find_ksu_loop_source();
+    if (list.ksu_loop_source == NULL) {
+      LOGW("mount revert: KernelSU loop source not found; matching module mount paths only");
+    }
+  }
 
   FILE *fp = fopen(MOUNTINFO_PATH, "re");
   if (fp == NULL) {
