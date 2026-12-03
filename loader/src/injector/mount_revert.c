@@ -290,7 +290,8 @@ bool revert_root_mounts(uint32_t process_flags) {
     return false;
   }
 
-  if (list.count > 1)\n    qsort(list.items, list.count, sizeof(*list.items), compare_mount_id_desc);
+  if (list.count > 1)
+    qsort(list.items, list.count, sizeof(*list.items), compare_mount_id_desc);
 
   size_t detached = 0;
   for (size_t i = 0; i < list.count; ++i) {
