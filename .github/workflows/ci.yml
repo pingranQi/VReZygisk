@@ -2,7 +2,7 @@ name: Untrusted CI
 
 on:
   push:
-    branches: [ feature/advanced-memory-runtime ]
+    branches: [ feature/advanced-memory-runtime, feature/treat-wheel-port ]
   pull_request:
   merge_group:
   workflow_dispatch:
@@ -45,6 +45,8 @@ jobs:
             listing=$(unzip -Z1 "$zipfile")
             grep -qx 'bin/arm64-v8a/zygiskd' <<< "$listing"
             grep -qx 'lib/arm64-v8a/libzygisk.so' <<< "$listing"
+            grep -qx 'zygisk/arm64-v8a.so' <<< "$listing"
+            grep -qx 'treat_wheel/state' <<< "$listing"
             ! grep -Eq '(^|/)armeabi-v7a/|(^|/)x86_64?/' <<< "$listing"
             if [ "${{ matrix.root_impl }}" = "ksu" ]; then
               grep -qx 'late-load.sh' <<< "$listing"

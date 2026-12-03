@@ -98,3 +98,8 @@ It is mandatory to follow PerformanC's [Contribution Guidelines](https://github.
 ## License
 
 ReZygisk is licensed under [AGPL 3.0](./LICENSE). You can read more about it at [Open Source Initiative](https://opensource.org/licenses/AGPL-3.0).
+
+
+## Treat Wheel runtime features
+
+This branch integrates runtime features from [PerformanC/Treat-Wheel-Zygisk](https://github.com/PerformanC/Treat-Wheel-Zygisk) as an internal API v5 module. Maps parsing and maps hiding are excluded. See [Treat Wheel port notes](docs/TREAT_WHEEL_PORT.md) for feature scope, configuration, and compatibility limits.

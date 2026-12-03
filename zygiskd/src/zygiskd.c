@@ -144,6 +144,42 @@ static void load_modules(struct Context *restrict context) {
   }
 
   closedir(dir);
+
+  /*
+   * Load the built-in Treat Wheel plugin last. Its namespace policy must run
+   * after third-party module callbacks to retain deterministic precedence.
+   */
+  char internal_so_path[PATH_MAX];
+  snprintf(internal_so_path, sizeof(internal_so_path),
+           PATH_MODULES_DIR "/rezygisk/zygisk/" ARCH_STR ".so");
+  if (access(internal_so_path, R_OK) == 0) {
+    int lib_fd = open(internal_so_path, O_RDONLY | O_CLOEXEC);
+    if (lib_fd == -1) {
+      LOGE("Failed opening built-in Treat Wheel plugin: %s", strerror(errno));
+    } else {
+      struct Module *tmp_modules =
+          realloc(context->modules, (context->len + 1) * sizeof(struct Module));
+      if (tmp_modules == NULL) {
+        LOGE("Failed allocating module slot for built-in Treat Wheel");
+        close(lib_fd);
+      } else {
+        context->modules = tmp_modules;
+        char *internal_name = strdup("rezygisk");
+        if (internal_name == NULL) {
+          LOGE("Failed allocating built-in Treat Wheel module name");
+          close(lib_fd);
+        } else {
+          context->modules[context->len] = (struct Module) {
+            .name = internal_name,
+            .lib_fd = lib_fd,
+            .companion = -1
+          };
+          context->len++;
+          LOGI("Loaded built-in Treat Wheel plugin");
+        }
+      }
+    }
+  }
 }
 
 static void free_modules(struct Context *restrict context) {
