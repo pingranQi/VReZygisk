@@ -8,7 +8,7 @@
 #include <regex.h>
 
 #include <sched.h>
-#include <errno.h>
+#include <sys/mount.h>
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -47,7 +47,6 @@ enum {
   SERVER_FORK_AND_SPECIALIZE,
   DO_REVERT_UNMOUNT,
   SKIP_FD_SANITIZATION,
-  MOUNT_REVERT_ATTEMPTED,
 
   FLAG_MAX
 };
@@ -147,7 +146,6 @@ size_t zygisk_module_length = 0;
 
 static bool should_unmap_zygisk = false;
 static bool enable_unloader = false;
-static bool unshare_hook_installed = false;
 
 /* INFO: Helper function to add to PLT hook list */
 static bool plt_hook_list_add(const char *lib_path, const char *symbol, void *new_func, void **backup) {
@@ -212,30 +210,6 @@ static void jni_hook_list_add(const char *class_name, JNINativeMethod *methods, 
 */
 DCL_HOOK_FUNC(int, fork) {
   return (g_ctx && g_ctx->pid >= 0) ? g_ctx->pid : old_fork();
-}
-
-/*
- * Android creates an app-private mount namespace in the child during
- * specialization. Revert only after the real unshare succeeds; never detach
- * mounts from the shared Zygote namespace.
- */
-DCL_HOOK_FUNC(int, unshare, int flags) {
-  int result = old_unshare(flags);
-  int saved_errno = errno;
-
-  if (result == 0 && (flags & CLONE_NEWNS) != 0 && g_ctx != NULL &&
-      FLAG_GET(g_ctx, APP_SPECIALIZE) &&
-      FLAG_GET(g_ctx, DO_REVERT_UNMOUNT) &&
-      !FLAG_GET(g_ctx, MOUNT_REVERT_ATTEMPTED) &&
-      !FLAG_GET(g_ctx, SERVER_FORK_AND_SPECIALIZE)) {
-    FLAG_SET(g_ctx, MOUNT_REVERT_ATTEMPTED);
-    if (!revert_root_mounts(g_ctx->info_flags)) {
-      LOGW("Revert-only mount cleanup incomplete for pid %d", getpid());
-    }
-  }
-
-  errno = saved_errno;
-  return result;
 }
 
 /* INFO: file_path is a std::string in the actual class. We represent it as opaque bytes. */
@@ -1261,6 +1235,21 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
   }
 
+  /*
+   * Isolate this forked app before module pre-specialize callbacks. Detaching
+   * before callbacks preserves their ability to create app-local mounts while
+   * ensuring no unmount can propagate back into Zygote or sibling processes.
+   */
+  if (FLAG_GET(ctx, DO_REVERT_UNMOUNT)) {
+    if (unshare(CLONE_NEWNS) == -1) {
+      PLOGE("mount revert: unshare private app namespace");
+    } else if (mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) == -1) {
+      PLOGE("mount revert: make app namespace slave");
+    } else if (!revert_root_mounts(ctx->info_flags)) {
+      LOGW("mount revert: cleanup incomplete for process %s", ctx->process);
+    }
+  }
+
   rz_run_modules_pre(ctx);
 
   /* The unshare hook performs in-place detachment after Android creates the
@@ -1456,8 +1445,6 @@ void hook_functions(void) {
   plti_add_lib(&plti_ctx, "libandroid_runtime.so");
 
   PLT_HOOK_REGISTER("libandroid_runtime.so", fork, false);
-  unshare_hook_installed = PLT_HOOK_REGISTER("libandroid_runtime.so", unshare, false);
-  if (!unshare_hook_installed) LOGW("unshare hook unavailable; revert-only mount cleanup is inactive");
   PLT_HOOK_REGISTER("libandroid_runtime.so", strdup, false);
   PLT_HOOK_REGISTER("libandroid_runtime.so", property_get, false);
   PLT_HOOK_REGISTER_SYM("libandroid_runtime.so", "_ZNK18FileDescriptorInfo14ReopenOrDetach", _ZNK18FileDescriptorInfo14ReopenOrDetach, true);
@@ -1484,10 +1471,6 @@ static void hook_unloader(void) {
 
 static void unhook_functions(void) {
   PLT_HOOK_UNREGISTER("libandroid_runtime.so", fork, false);
-  if (unshare_hook_installed) {
-    PLT_HOOK_UNREGISTER("libandroid_runtime.so", unshare, false);
-    unshare_hook_installed = false;
-  }
   PLT_HOOK_UNREGISTER("libandroid_runtime.so", strdup, false);
   PLT_HOOK_UNREGISTER_SYM("libandroid_runtime.so", "_ZNK18FileDescriptorInfo14ReopenOrDetach", _ZNK18FileDescriptorInfo14ReopenOrDetach, true);
   PLT_HOOK_UNREGISTER("libart.so", pthread_attr_setstacksize, false);
