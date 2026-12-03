@@ -305,69 +305,66 @@ int do_custom_font_loading(struct api_table *api_table, JNIEnv *tw_env) {
   jclass font_class = (*tw_env)->FindClass(tw_env, "android/graphics/Typeface");
   if (font_class == NULL) {
     LOGE("CFL: Failed to find Typeface class");
-
+    if ((*tw_env)->ExceptionCheck(tw_env)) (*tw_env)->ExceptionClear(tw_env);
     for (size_t j = 0; j < fonts_length; j++) {
-      if (fonts_fds[j] == 0) continue;
-
-      close(fonts_fds[j]);
+      if (fonts_fds[j] >= 0) close(fonts_fds[j]);
     }
     free(fonts_fds);
-
     return 0;
   }
 
-  jmethodID native_warm_up_cache = (*tw_env)->GetStaticMethodID(tw_env, font_class, "nativeWarmUpCache", "(Ljava/lang/String;)V");
+  jmethodID native_warm_up_cache = (*tw_env)->GetStaticMethodID(
+      tw_env, font_class, "nativeWarmUpCache", "(Ljava/lang/String;)V");
   if (native_warm_up_cache == NULL) {
     LOGE("CFL: Failed to find nativeWarmUpCache method");
-
-    (*tw_env)->ExceptionClear(tw_env);
-
+    if ((*tw_env)->ExceptionCheck(tw_env)) (*tw_env)->ExceptionClear(tw_env);
+    (*tw_env)->DeleteLocalRef(tw_env, font_class);
     for (size_t j = 0; j < fonts_length; j++) {
-      if (fonts_fds[j] == 0) continue;
-
-      close(fonts_fds[j]);
+      if (fonts_fds[j] >= 0) close(fonts_fds[j]);
     }
     free(fonts_fds);
-
     return 0;
   }
 
+  bool warm_up_failed = false;
   for (size_t i = 0; i < fonts_length; i++) {
     if (fonts_fds[i] < 0) continue;
 
     char tmp_file_path[PATH_MAX];
-    snprintf(tmp_file_path, sizeof(tmp_file_path), "/proc/self/fd/%d", fonts_fds[i]);
-
-    (*tw_env)->CallStaticVoidMethod(tw_env, font_class, native_warm_up_cache, (*tw_env)->NewStringUTF(tw_env, tmp_file_path));
-
-    if ((*tw_env)->ExceptionCheck(tw_env)) {
-      LOGE("CFL: Exception occurred while calling nativeWarmUpCache");
-
-      (*tw_env)->ExceptionClear(tw_env);
-
-      goto cleanup;
+    int path_len = snprintf(tmp_file_path, sizeof(tmp_file_path), "/proc/self/fd/%d", fonts_fds[i]);
+    if (path_len < 0 || (size_t)path_len >= sizeof(tmp_file_path)) {
+      LOGE("CFL: Font fd path truncated for fd %d", fonts_fds[i]);
+      warm_up_failed = true;
+      break;
     }
 
-    LOGI("CFL: Warmed up cache for font cfd: %d", fonts_fds[i]);
+    jstring font_path = (*tw_env)->NewStringUTF(tw_env, tmp_file_path);
+    if (font_path == NULL) {
+      LOGE("CFL: Failed to allocate font path string");
+      if ((*tw_env)->ExceptionCheck(tw_env)) (*tw_env)->ExceptionClear(tw_env);
+      warm_up_failed = true;
+      break;
+    }
 
-    continue;
+    (*tw_env)->CallStaticVoidMethod(tw_env, font_class, native_warm_up_cache, font_path);
+    (*tw_env)->DeleteLocalRef(tw_env, font_path);
+    if ((*tw_env)->ExceptionCheck(tw_env)) {
+      LOGE("CFL: Exception occurred while calling nativeWarmUpCache");
+      (*tw_env)->ExceptionClear(tw_env);
+      warm_up_failed = true;
+      break;
+    }
 
-    cleanup:
-      for (size_t j = 0; j < fonts_length; j++) {
-        close(fonts_fds[j]);
-      }
-      free(fonts_fds);
-
-      return 0;
+    LOGI("CFL: Warmed up cache for font fd: %d", fonts_fds[i]);
   }
 
+  (*tw_env)->DeleteLocalRef(tw_env, font_class);
   for (size_t i = 0; i < fonts_length; i++) {
-    if (fonts_fds[i] == 0) continue;
-
-    close(fonts_fds[i]);
+    if (fonts_fds[i] >= 0) close(fonts_fds[i]);
   }
-
   free(fonts_fds);
+
+  if (warm_up_failed) return 0;
 
   LOGI("CFL: Finished hiding custom font loading traces.");
 
