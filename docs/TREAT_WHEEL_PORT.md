@@ -63,3 +63,15 @@ clean full-process test).
   `Typeface.nativeWarmUpCache(String)` method.
 - CI compilation/package success is not proof of runtime compatibility on
   every ROM or device.
+
+
+## Build and smoke-test checklist
+
+Build both supported root-manager flavors with the repository toolchain:
+
+```sh
+make ROOT_IMPL=ksu all
+make ROOT_IMPL=apatch all
+```
+
+Verify each ZIP contains `zygisk/arm64-v8a.so` and `treat_wheel/state`. On-device smoke testing should cover one app on and one app off the denylist, ReVanced with a valid `tw_config`, a module supplying custom fonts, and system_server startup. Inspect `logcat -s TreatWheel` for feature-specific failures and `dmesg | grep -i avc` for SELinux denials.
