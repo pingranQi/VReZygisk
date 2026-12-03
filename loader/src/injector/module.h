@@ -99,13 +99,13 @@ struct server_specialize_args_v1 {
 };
 
 enum rezygisk_options {
-  /* INFO: Force ReZygisk to umount the root related mounts on this process. This option
-             will only take effect if set in pre...Specialize, as ReZygisk umounts at
-             that point.
+  /* INFO: Request selective root-trace detachment in this app's private mount namespace.
+             The option is effective when requested during preAppSpecialize. DenyList
+             processes are reverted before module pre-specialize callbacks; a module
+             request for another process is applied after its pre callback.
 
-           ReZygisk Umount System will not umount all root related mounts, read ReZygiskd
-             mount_revert.c to understand how root-related mount traces are selected
-             and detached in the app-private mount namespace.
+           Only selected root-related traces are detached with MNT_DETACH. See
+             loader/src/injector/mount_revert.c for the matching and safety rules.
   */
   FORCE_DENYLIST_UNMOUNT = 0,
 
