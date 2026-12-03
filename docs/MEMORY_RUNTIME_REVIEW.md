@@ -131,3 +131,29 @@ KernelSU and APatch/Magisk flavors, PLTI, and CSOLoader.
   intact, and that no descriptor or temporary VMA leaks remain.
 - Do not describe the work as complete until the build matrix and device tests
   have actually run.
+
+
+## Generic resource lifecycle implementation
+
+- Added `loader/src/common/resource_lifecycle.h`, a syscall-free C11 ownership
+  primitive. It is not wired into the injector or any mapping-replacement path.
+- Ownership transfers only after successful adoption. Invalid/failed adoption
+  leaves cleanup responsibility with the caller.
+- Release is serialized; successful release clears the handle exactly once.
+  Failed release retains ownership, records the callback error, and permits an
+  explicit retry. Repeated release after success returns NOT_OWNED.
+- Protection changes retain the original protection only after a successful
+  callback. Release is blocked until restoration succeeds. A restoration
+  failure records both the error and RESOURCE_RESTORE_FAILED while retaining
+  the resource for recovery.
+- Added `tests/host/test_resource_lifecycle.c`: unique ownership, invalid
+  adoption, partial-initialization rollback, duplicate release, release
+  failure/retry, protection-change failure, protection-restore failure and
+  recovery, and 24-thread concurrent release.
+- The callbacks execute while the object's spinlock is held. They must be
+  bounded, non-blocking, and must not re-enter the same owner. This primitive
+  serializes ownership operations; it does not make arbitrary accesses through
+  a borrowed handle thread-safe.
+- CI host tests compile with pthread and ASan/UBSan where available, falling
+  back to strict warning-enabled compilation. The helper remains independent
+  of Android syscalls and live process mappings.
