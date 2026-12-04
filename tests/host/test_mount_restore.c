@@ -98,12 +98,35 @@ static void test_empty_input_fails_closed(void) {
   assert(plan.count == 0U);
 }
 
+static void test_conflicting_loop_sources_fail_closed(void) {
+  const char sample[] =
+      "40 18 7:12 / /data/adb/modules rw - ext4 /dev/block/loop12 rw\n"
+      "41 18 7:13 / /data/adb/modules rw - ext4 /dev/block/loop13 rw\n";
+
+  struct rz_mount_restore_plan plan = {0};
+  assert(!rz_mount_restore_collect(sample, sizeof(sample) - 1U, &plan));
+  assert(plan.targets == NULL);
+  assert(plan.count == 0U);
+}
+
+static void test_escaped_nul_path_fails_closed(void) {
+  const char sample[] =
+      "70 25 254:2 /adb/modules/foo /system/etc/foo\\000bar ro - f2fs /dev/block/dm-2 rw\n";
+
+  struct rz_mount_restore_plan plan = {0};
+  assert(!rz_mount_restore_collect(sample, sizeof(sample) - 1U, &plan));
+  assert(plan.targets == NULL);
+  assert(plan.count == 0U);
+}
+
 int main(void) {
   test_root_trace_selection_and_order();
   test_clean_mount_table();
   test_product_exact_match();
   test_malformed_input_fails_closed();
   test_empty_input_fails_closed();
+  test_conflicting_loop_sources_fail_closed();
+  test_escaped_nul_path_fails_closed();
 
   puts("PASS: revert-only mount restoration parser");
   return 0;
