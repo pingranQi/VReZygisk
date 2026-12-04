@@ -558,10 +558,17 @@ int save_mns_fd(int pid, enum MountNamespaceState mns_state, struct root_impl im
     }
 
     if (mns_state == Clean) {
-      unshare(CLONE_NEWNS);
+      if (unshare(CLONE_NEWNS) == -1) {
+        LOGE("unshare(CLONE_NEWNS) failed: %s", strerror(errno));
+
+        if (write_uint8_t(socket_child, 0) == -1)
+          LOGE("Failed to write to socket_child: %s", strerror(errno));
+
+        goto finalize_mns_fork;
+      }
 
       if (!umount_root(impl)) {
-        LOGE("Failed to umount root");
+        LOGE("Failed to restore root mounts");
 
         if (write_uint8_t(socket_child, 0) == -1)
           LOGE("Failed to write to socket_child: %s", strerror(errno));
