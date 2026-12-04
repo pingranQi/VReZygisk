@@ -103,3 +103,10 @@ ReZygisk is licensed under [AGPL 3.0](./LICENSE). You can read more about it at 
 ## Treat Wheel runtime features
 
 This branch integrates runtime features from [PerformanC/Treat-Wheel-Zygisk](https://github.com/PerformanC/Treat-Wheel-Zygisk) as an internal API v5 module. Maps parsing and maps hiding are excluded. See [Treat Wheel port notes](docs/TREAT_WHEEL_PORT.md) for feature scope, configuration, and compatibility limits.
+
+## Mount restoration
+
+Denylisted processes use revert-only mount restoration first, with the cached clean
+mount namespace retained as a fail-safe fallback. See
+[the mount restoration design](docs/REVERT_ONLY_MOUNT_RESTORATION.md) for the
+selection rules, namespace lifecycle, safety guards, and validation coverage.
