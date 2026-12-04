@@ -469,18 +469,39 @@ bool rz_mount_restore_here(void) {
   }
 
   /*
+   * Keep the original namespace pinned until every detach and verification
+   * step succeeds. A partial revert can then be rolled back before fallback.
+   */
+  const int original_ns_fd =
+      open("/proc/self/ns/mnt", O_RDONLY | O_CLOEXEC);
+  if (original_ns_fd == -1) {
+    rz_mount_restore_plan_destroy(&plan);
+    return false;
+  }
+
+  /*
    * unshare(CLONE_NEWNS) gives this process a private copy. Linux converts
    * shared mounts to slave propagation in the new namespace, preventing
    * detach operations from propagating back to the zygote's namespace.
    */
   if (unshare(CLONE_NEWNS) == -1) {
+    close(original_ns_fd);
     rz_mount_restore_plan_destroy(&plan);
     return false;
   }
 
   const bool restored = rz_mount_restore_detach_plan(&plan);
   rz_mount_restore_plan_destroy(&plan);
-  if (!restored) return false;
+  const bool cache_refreshed =
+      restored && refresh_mount_table_cache();
 
-  return refresh_mount_table_cache();
+  if (!cache_refreshed) {
+    /* Roll back the partial/private tree before trying the clean-ns fallback. */
+    const int restore_result = setns(original_ns_fd, CLONE_NEWNS);
+    close(original_ns_fd);
+    return false && restore_result == 0;
+  }
+
+  close(original_ns_fd);
+  return true;
 }
