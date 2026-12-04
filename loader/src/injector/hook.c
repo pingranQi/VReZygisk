@@ -22,6 +22,7 @@
 #include "daemon.h"
 #include "hook.h"
 #include "hiding.h"
+#include "mount_restore.h"
 #include "misc.h"
 #include "module.h"
 
@@ -226,6 +227,26 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
   }
 
   close(updated_ns);
+
+  return true;
+}
+
+/*
+ * Prefer an in-place revert on a private copy of the current mount tree.
+ * The cached clean namespace remains a compatibility fallback for kernels
+ * or SELinux policies that reject unshare/umount operations.
+ */
+static bool update_mnt_ns_revert_only(void) {
+  if (rz_mount_restore_here()) {
+    LOGD("root mount traces reverted in the process-local mount namespace");
+    return true;
+  }
+
+  LOGW("revert-only mount restoration unavailable; falling back to clean namespace");
+  if (!update_mnt_ns(Clean, false)) {
+    LOGE("both revert-only restoration and clean-namespace fallback failed");
+    return false;
+  }
 
   return true;
 }
@@ -1294,7 +1315,9 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
   if (in_denylist) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
-    update_mnt_ns(Clean, false);
+    if (!update_mnt_ns_revert_only()) {
+      LOGW("denylisted process could not enter a clean mount namespace");
+    }
   }
 
   /* INFO: Executed after setns to ensure a module can update the mounts of an
@@ -1311,7 +1334,9 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
               the chance to request it.
   */
   if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
-    update_mnt_ns(Clean, false);
+    if (!update_mnt_ns_revert_only()) {
+      LOGW("module-requested mount restoration failed");
+    }
 }
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
