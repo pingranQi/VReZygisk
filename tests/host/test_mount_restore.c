@@ -46,7 +46,7 @@ static void test_root_trace_selection_and_order(void) {
     assert(strcmp(plan.targets[i].path, expected_paths[i]) == 0);
   }
 
-  assert(rz_mount_restore_plan_has_product_target(&plan));
+  assert(!rz_mount_restore_plan_has_product_target(&plan));
   rz_mount_restore_plan_destroy(&plan);
   assert(plan.targets == NULL);
   assert(plan.count == 0U);
