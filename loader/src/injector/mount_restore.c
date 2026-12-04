@@ -340,8 +340,10 @@ bool rz_mount_restore_collect(const char *mountinfo, size_t length,
   }
 
   free(loop_source);
-  qsort(plan->targets, plan->count, sizeof(*plan->targets),
-        compare_target_descending);
+  if (plan->count > 1U) {
+    qsort(plan->targets, plan->count, sizeof(*plan->targets),
+          compare_target_descending);
+  }
   return true;
 
 fail:
