@@ -47,3 +47,9 @@ else
     -o "$TMP_DIR/test_resource_lifecycle"
   "$TMP_DIR/test_resource_lifecycle"
 fi
+
+build_and_run test_mount_restore \
+  -D_GNU_SOURCE \
+  -I"$ROOT_DIR/loader/src/injector" \
+  "$ROOT_DIR/loader/src/injector/mount_restore.c" \
+  "$ROOT_DIR/tests/host/test_mount_restore.c"
