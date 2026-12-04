@@ -497,9 +497,9 @@ bool rz_mount_restore_here(void) {
 
   if (!cache_refreshed) {
     /* Roll back the partial/private tree before trying the clean-ns fallback. */
-    const int restore_result = setns(original_ns_fd, CLONE_NEWNS);
+    (void)setns(original_ns_fd, CLONE_NEWNS);
     close(original_ns_fd);
-    return false && restore_result == 0;
+    return false;
   }
 
   close(original_ns_fd);
