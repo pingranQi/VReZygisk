@@ -75,8 +75,8 @@ static void test_product_exact_match(void) {
   assert(rz_mount_restore_collect(sample, sizeof(sample) - 1U, &plan));
   assert(plan.count == 2U);
   assert(rz_mount_restore_plan_has_product_target(&plan));
-  assert(strcmp(plan.targets[0].path, "/product") == 0);
-  assert(strcmp(plan.targets[1].path, "/product_extra") == 0);
+  assert(strcmp(plan.targets[0].path, "/product_extra") == 0);
+  assert(strcmp(plan.targets[1].path, "/product") == 0);
   rz_mount_restore_plan_destroy(&plan);
 }
 
