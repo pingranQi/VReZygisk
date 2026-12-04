@@ -50,6 +50,6 @@ fi
 
 build_and_run test_mount_restore \
   -D_GNU_SOURCE \
-  -I"$ROOT_DIR/loader/src/injector" \
-  "$ROOT_DIR/loader/src/injector/mount_restore.c" \
+  -I"$ROOT_DIR/loader/src/include" \
+  "$ROOT_DIR/loader/src/common/mount_restore.c" \
   "$ROOT_DIR/tests/host/test_mount_restore.c"
