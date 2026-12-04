@@ -24,6 +24,25 @@ The daemon's clean-namespace builder uses the same selector and detach verifier.
 It fails closed if mountinfo cannot be parsed, a \`/product\` root trace is
 selected, \`unshare\` fails, or any detach/verification step fails.
 
+## Reference decisions
+
+- **YukiZygisk (primary):** the mountinfo-driven target collection, KernelSU
+  module-loop discovery, escaped mount-path handling, and the retained clean
+  namespace fallback shape.
+- **OnyxZygisk and VexZygisk:** process-local revert-only behavior, private
+  mount-tree handling, descending mount-ID detach order, `MNT_DETACH`, the
+  exact `/product` safety guard, and libc mount-table cache refresh.
+- **NyaZygisk:** root-source-aware selection, module root/target recognition,
+  and KernelSU loop-source matching. The implementation generalizes the source
+  set across the supported root backends and tightens path-component matching.
+
+NyaZygisk also documents direct unmounting from the long-lived Zygote as an
+experimental primary strategy. That global strategy is deliberately not used
+here: a zygote-wide change affects every subsequently forked process, including
+processes that are not denylisted. This implementation instead reverts only the
+forked target process's private mount tree, while preserving the cached clean
+namespace as a fallback.
+
 ## Selection boundaries
 
 The selector intentionally does **not** treat every path under \`/data/adb/\` as
