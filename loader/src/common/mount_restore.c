@@ -78,14 +78,14 @@ static bool parse_mount_line(const char *line, size_t length,
   const char *cursor = line;
   const char *end = line + length;
   struct mount_field id = {0}, ignored = {0}, root = {0}, target = {0};
-  struct mount_field mount_options = {0}, field = {0};
+  struct mount_field field = {0};
 
   if (!next_field(&cursor, end, &id) ||
       !next_field(&cursor, end, &ignored) ||  // parent ID
       !next_field(&cursor, end, &ignored) ||  // major:minor
       !next_field(&cursor, end, &root) ||
       !next_field(&cursor, end, &target) ||
-      !next_field(&cursor, end, &mount_options)) {
+      !next_field(&cursor, end, &ignored)) {
     return false;
   }
 
@@ -108,6 +108,7 @@ static bool parse_mount_line(const char *line, size_t length,
     return false;
   }
 
+  (void)fs_type; /* Validate the field even though selection does not use it. */
   mount->mount_id = mount_id;
   mount->root = root;
   mount->target = target;
