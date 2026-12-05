@@ -12,6 +12,7 @@
 
 #define RZ_MOUNTINFO_MAX_BYTES (4U * 1024U * 1024U)
 #define RZ_MOUNTINFO_MAX_TARGETS 512U
+#define RZ_MOUNTINFO_MAX_PATH 4096U
 
 struct rz_span {
   const char *data;
@@ -92,7 +93,8 @@ static bool parse_line(struct rz_span line, struct rz_parsed_line *out) {
   (void)mount_options;
 
   if (!id.size || !parent.size || !device.size || !root.size ||
-      !target.size || !mount_options.size) return false;
+      !target.size || target.size >= RZ_MOUNTINFO_MAX_PATH ||
+      !mount_options.size) return false;
 
   uint64_t mount_id = 0;
   uint64_t parent_id = 0;
@@ -165,7 +167,8 @@ static bool span_has_root_trace(struct rz_parsed_line *entry,
 }
 
 static bool decode_path(struct rz_span encoded, char **out) {
-  if (!encoded.size || encoded.data[0] != '/') return false;
+  if (!encoded.size || encoded.size >= RZ_MOUNTINFO_MAX_PATH ||
+      encoded.data[0] != '/') return false;
   char *path = malloc(encoded.size + 1);
   if (!path) return false;
 
