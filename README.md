@@ -70,13 +70,17 @@ The KernelSU and APatch/Magisk builds use isolated caches under `build/ksu` and 
 
 ## Mount namespace handling
 
-Denylisted apps are cleaned in their own mount namespace, not by unmounting from the shared Zygote namespace. The default path creates a private namespace for the forked app, detaches root/module mounts with `MNT_DETACH` in descending mount-ID order, and refreshes bionic's cached mount-table entry.
+Denylisted apps use a daemon-built, cached clean mount namespace by default. The daemon snapshots the target process's `mountinfo` before forking, decodes escaped paths, selects root/module traces, and sorts them by descending mount ID. Its helper child then performs only namespace and mount syscalls: enter the target namespace, create a private copy, detach the selected mounts with `MNT_DETACH`, and return a pinned namespace FD. The shared Zygote mount tree is never modified.
 
-Mount selection is shared by the injector and daemon fallback. It recognizes Magisk (`magisk`/`worker`), KernelSU (`KSU` and the module loop source), and APatch (`APatch`/`kpatch`), including module-root and overlay super-option paths. Path matching is component-aware, so sibling paths such as `/data/adb/modules_extra` are not selected.
+The injector switches the denylisted app into that cached namespace before module pre-specialize callbacks. If the daemon namespace cannot be opened or entered, a process-local private-namespace revert is attempted as a fallback. An exact root-owned `/product` mount, a parse failure, or any incomplete detach aborts that fallback. If both paths fail, the injector restores the original namespace rather than leaving a partially cleaned process. Bionic's cached mount-table line is refreshed after a successful switch or revert.
 
-An exact root-owned `/product` mount, a parse failure, or any incomplete detach causes a switch to the daemon's cached clean namespace. If that fallback also fails, the injector restores the original mount namespace rather than leaving a partially cleaned process. The clean namespace builder uses the same selector and private propagation.
+The injector and daemon use the same component-aware selector for Magisk (`magisk`/`worker`), KernelSU (`KSU` and its module loop source), and APatch (`APatch`/`kpatch`), including module-root and overlay super-option paths. Sibling paths such as `/data/adb/modules_extra` are not selected.
 
-For compatibility, create `/data/adb/rezygisk/disable-revert` (or `/data/adb/modules/rezygisk/disable-revert`) to bypass the in-place path and use the cached clean namespace directly. Remove the marker and restart Zygote to restore the default behavior.
+Compatibility switches:
+- Create `/data/adb/rezygisk/enable-revert` (or `/data/adb/modules/rezygisk/enable-revert`) to prefer the process-local revert path.
+- Create `/data/adb/rezygisk/disable-revert` (or `/data/adb/modules/rezygisk/disable-revert`) to force the cached clean namespace only.
+- Remove both markers and restart Zygote to restore the default cached-namespace strategy.
+
 
 ## Late load
 
