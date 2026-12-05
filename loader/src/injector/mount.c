@@ -29,8 +29,14 @@ bool rezygisk_mount_revert_current_process(bool *fallback_required) {
     return false;
   }
 
-  if (plan.count == 0)
-    LOGD("mount cleanup: no root/module mounts found; still isolating app namespace");
+  /* Do not create a new mount namespace when there is nothing to revert.
+   * In particular, keep Android's storage propagation untouched for ordinary
+   * apps whose mount tree contains no root/module traces. */
+  if (plan.count == 0) {
+    LOGD("mount cleanup: no root/module mounts found; leaving namespace unchanged");
+    rz_mount_plan_destroy(&plan);
+    return true;
+  }
 
   if (plan.has_critical_mount) {
     LOGW("mount cleanup: critical /product or /system/fonts mount found; refusing in-place detach");
@@ -83,9 +89,9 @@ bool rezygisk_mount_revert_current_process(bool *fallback_required) {
     return false;
   }
 
-  /* Stop mount events from propagating back to the zygote or sibling apps. */
-  if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
-    PLOGE("mount cleanup: make private mount tree");
+  /* Prevent outbound propagation while preserving inbound system mount events. */
+  if (mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) != 0) {
+    PLOGE("mount cleanup: make mount tree recursively slave");
     (void)restore_namespace(original_ns);
     close(original_ns);
     rz_mount_plan_destroy(&plan);
