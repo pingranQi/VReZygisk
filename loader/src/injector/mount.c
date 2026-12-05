@@ -65,10 +65,17 @@ bool rezygisk_mount_revert_current_process(bool *fallback_required) {
   }
 
   struct stat isolated_stat;
-  if (stat("/proc/self/ns/mnt", &isolated_stat) != 0 ||
-      (isolated_stat.st_dev == original_stat.st_dev &&
-       isolated_stat.st_ino == original_stat.st_ino)) {
-    PLOGE("mount cleanup: verify new mount namespace");
+  if (stat("/proc/self/ns/mnt", &isolated_stat) != 0) {
+    PLOGE("mount cleanup: stat isolated mount namespace");
+    (void)restore_namespace(original_ns);
+    close(original_ns);
+    rz_mount_plan_destroy(&plan);
+    if (fallback_required) *fallback_required = true;
+    return false;
+  }
+  if (isolated_stat.st_dev == original_stat.st_dev &&
+      isolated_stat.st_ino == original_stat.st_ino) {
+    LOGE("mount cleanup: unshare did not create a distinct mount namespace");
     (void)restore_namespace(original_ns);
     close(original_ns);
     rz_mount_plan_destroy(&plan);
