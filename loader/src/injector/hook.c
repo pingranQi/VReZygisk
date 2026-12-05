@@ -231,19 +231,37 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
   return true;
 }
 
-/* Apply the per-process revert first; the daemon namespace is a conservative fallback. */
+/* Apply a process-local revert; pin the original namespace for rollback. */
 static bool apply_mount_policy(void) {
-  if (mount_revert_mode_enabled() && revert_root_mounts_here()) {
-    LOGD("Applied process-local root mount revert");
-  } else {
-    if (!mount_revert_mode_enabled())
-      LOGD("In-place mount revert disabled; using cached clean namespace");
-    else
-      LOGW("Process-local mount revert failed; switching to cached clean namespace");
-
+  if (!mount_revert_mode_enabled()) {
+    LOGD("In-place mount revert disabled; using cached clean namespace");
     if (!update_mnt_ns(Clean, false)) {
       LOGE("Failed to switch to cached clean mount namespace");
       return false;
+    }
+  } else {
+    int original_ns = open("/proc/self/ns/mnt", O_RDONLY | O_CLOEXEC);
+    if (original_ns == -1) {
+      PLOGE("open original mount namespace; using cached clean namespace");
+      if (!update_mnt_ns(Clean, false)) {
+        LOGE("Failed to switch to cached clean mount namespace");
+        return false;
+      }
+    } else {
+      if (revert_root_mounts_here()) {
+        close(original_ns);
+        LOGD("Applied process-local root mount revert");
+      } else {
+        LOGW("Process-local mount revert failed; switching to cached clean namespace");
+        if (!update_mnt_ns(Clean, false)) {
+          LOGE("Failed to switch to cached clean mount namespace; restoring original namespace");
+          if (setns(original_ns, CLONE_NEWNS) == -1)
+            PLOGE("restore original mount namespace");
+          close(original_ns);
+          return false;
+        }
+        close(original_ns);
+      }
     }
   }
 
