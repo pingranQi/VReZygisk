@@ -226,19 +226,26 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
   return ok;
 }
 
-/* Pre-open the daemon fallback before touching mounts, then keep rollback possible. */
+/* Yuki-style cached clean namespace is primary; in-place revert is fallback. */
 static bool apply_mount_policy(void) {
   int clean_ns = open_mnt_ns(Clean);
+  const bool prefer_local_revert = mount_revert_mode_enabled();
+  const bool force_clean_namespace = mount_force_clean_namespace();
 
-  if (!mount_revert_mode_enabled()) {
-    LOGD("In-place mount revert disabled; using cached clean namespace");
-    if (clean_ns == -1) return false;
-    bool ok = switch_mnt_ns_fd(clean_ns, Clean);
-    close(clean_ns);
-    if (!ok) LOGE("Failed to switch to cached clean mount namespace");
-    if (ok && !refresh_mount_line())
-      LOGW("Failed to refresh bionic mount-table cache after cleanup");
-    return ok;
+  if (!prefer_local_revert && clean_ns != -1) {
+    if (switch_mnt_ns_fd(clean_ns, Clean)) {
+      close(clean_ns);
+      if (!refresh_mount_line())
+        LOGW("Failed to refresh bionic mount-table cache after cleanup");
+      return true;
+    }
+    LOGW("Cached clean namespace switch failed; trying process-local revert");
+  }
+
+  if (force_clean_namespace) {
+    if (clean_ns != -1) close(clean_ns);
+    LOGE("Forced clean-namespace mode requested, but setns failed");
+    return false;
   }
 
   int original_ns = open("/proc/self/ns/mnt", O_RDONLY | O_CLOEXEC);
@@ -247,10 +254,9 @@ static bool apply_mount_policy(void) {
     if (clean_ns == -1) return false;
     bool ok = switch_mnt_ns_fd(clean_ns, Clean);
     close(clean_ns);
-    if (!ok) return false;
-    if (!refresh_mount_line())
+    if (ok && !refresh_mount_line())
       LOGW("Failed to refresh bionic mount-table cache after cleanup");
-    return true;
+    return ok;
   }
 
   if (revert_root_mounts_here()) {
