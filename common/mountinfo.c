@@ -232,13 +232,17 @@ bool rz_mount_plan_parse(const char *data, size_t length,
 
       char *path = NULL;
       if (!decode_path(entry.target, &path)) goto fail;
+      bool critical = span_equal(entry.target, "/product") ||
+                      span_equal(entry.target, "/system/fonts");
       out->targets[out->count].mount_id = entry.mount_id;
       out->targets[out->count].path = path;
+      out->targets[out->count].critical = critical;
       ++out->count;
 
-      if (span_equal(entry.target, "/product") ||
-          span_equal(entry.target, "/system/fonts"))
+      if (critical) {
         out->has_critical_mount = true;
+        ++out->critical_count;
+      }
     }
 
     pos = end < length ? end + 1 : length;
