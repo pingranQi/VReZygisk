@@ -8,6 +8,7 @@ bool revert_root_mounts_here(void);
 
 /* Disable in-place revert and force the daemon's cached clean namespace. */
 bool mount_revert_mode_enabled(void);
+bool mount_force_clean_namespace(void);
 
 /* Refresh bionic's cached mount-table line after changing mount visibility. */
 bool refresh_mount_line(void);
