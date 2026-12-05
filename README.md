@@ -70,7 +70,7 @@ The KernelSU and APatch/Magisk builds use isolated caches under `build/ksu` and 
 
 ## Mount namespace handling
 
-Denylisted apps use a daemon-built, cached clean mount namespace by default. The daemon snapshots the target process's `mountinfo` before forking, decodes escaped paths, selects root/module traces, and sorts them by descending mount ID. Its helper child then performs only namespace and mount syscalls: enter the target namespace, create a private copy, detach the selected mounts with `MNT_DETACH`, and return a pinned namespace FD. The shared Zygote mount tree is never modified.
+Denylisted apps use a daemon-built, cached clean mount namespace by default. The daemon snapshots the target process's `mountinfo` before forking, decodes escaped paths, selects root/module traces, and sorts them by descending mount ID. Its helper child then performs only namespace and mount syscalls: enter the target namespace, create a private copy, detach the selected mounts with `MNT_DETACH`, and return a pinned namespace FD. The shared Zygote mount tree is never modified. Cached namespace FDs are invalidated on the daemon's Zygote-restart event so the next process rebuilds them from the new Zygote.
 
 The injector switches the denylisted app into that cached namespace before module pre-specialize callbacks. If the daemon namespace cannot be opened or entered, a process-local private-namespace revert is attempted as a fallback. An exact root-owned `/product` mount, a parse failure, or any incomplete detach aborts that fallback. If both paths fail, the injector restores the original namespace rather than leaving a partially cleaned process. Bionic's cached mount-table line is refreshed after a successful switch or revert.
 
