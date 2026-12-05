@@ -23,6 +23,9 @@
 #include "utils.h"
 #include "root_mounts.h"
 
+static int clean_namespace_fd = -1;
+static int mounted_namespace_fd = -1;
+
 bool switch_mount_namespace(pid_t pid) {
   char path[PATH_MAX];
   int path_length = snprintf(path, sizeof(path), "/proc/%d/ns/mnt", pid);
@@ -706,6 +709,17 @@ static bool collect_root_mount_targets(pid_t pid, struct mount_target_list *targ
   return true;
 }
 
+void reset_mount_namespaces(void) {
+  if (clean_namespace_fd != -1) {
+    close(clean_namespace_fd);
+    clean_namespace_fd = -1;
+  }
+  if (mounted_namespace_fd != -1) {
+    close(mounted_namespace_fd);
+    mounted_namespace_fd = -1;
+  }
+}
+
 static bool mount_helper_write_byte(int fd, uint8_t value) {
   ssize_t written;
   do {
@@ -723,8 +737,6 @@ static bool mount_helper_read_byte(int fd, uint8_t *value) {
 }
 
 int save_mns_fd(int pid, enum MountNamespaceState mns_state, struct root_impl impl) {
-  static int clean_namespace_fd = -1;
-  static int mounted_namespace_fd = -1;
   (void)impl;
 
   if (mns_state == Clean && clean_namespace_fd != -1) return clean_namespace_fd;
