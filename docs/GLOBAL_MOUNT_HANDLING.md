@@ -27,9 +27,9 @@ Mountinfo is parsed as a complete bounded snapshot. Escaped path bytes are decod
 
 1. Resolve the app UID/process policy through the daemon.
 2. In the forked app process, snapshot \`/proc/self/mountinfo\`.
-3. If there are no candidate mounts, do nothing.
+3. If there are no candidate mounts, leave the process in its existing namespace; do not alter Android storage propagation.
 4. If an exact \`/product\` or \`/system/fonts\` candidate exists, do not detach in place; request the cached clean namespace instead.
-5. Open the original namespace FD, call \`unshare(CLONE_NEWNS)\`, and make the copied tree recursively private.
+5. Open the original namespace FD, call \`unshare(CLONE_NEWNS)\`, and make the copied tree recursively slave.
 6. Detach candidates with \`umount2(path, MNT_DETACH)\`.
 7. Re-read mountinfo. Success requires that no selected root/module mounts remain.
 8. On any incomplete operation, restore the original namespace and switch to the daemon's cached clean namespace.
