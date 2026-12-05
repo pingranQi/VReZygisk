@@ -195,74 +195,81 @@ static void jni_hook_list_add(const char *class_name, JNINativeMethod *methods, 
   jni_hook_list_count++;
 }
 
-static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
+static int open_mnt_ns(enum mount_namespace_state mns_state) {
   char ns_path[PATH_MAX];
   if (!rezygiskd_update_mns(mns_state, ns_path, sizeof(ns_path))) {
-    PLOGE("Failed to update mount namespace");
-
-    return false;
+    PLOGE("request mount namespace from daemon");
+    return -1;
   }
 
-  if (dry_run) return true;
+  int fd = open(ns_path, O_RDONLY | O_CLOEXEC);
+  if (fd == -1) PLOGE("open mount namespace [%s]", ns_path);
+  return fd;
+}
 
-  int updated_ns = open(ns_path, O_RDONLY);
-  if (updated_ns == -1) {
-    PLOGE("Failed to open mount namespace [%s]", ns_path);
-
+static bool switch_mnt_ns_fd(int fd, enum mount_namespace_state mns_state) {
+  const char *state = mns_state == Clean ? "clean" :
+                      mns_state == Mounted ? "mounted" : "unknown";
+  LOGD("set mount namespace to %s (fd=%d)", state, fd);
+  if (setns(fd, CLONE_NEWNS) == -1) {
+    PLOGE("setns mount namespace [%s]", state);
     return false;
   }
-
-  char *mns_state_str = "unknown";
-  if (mns_state == Clean) mns_state_str = "clean";
-  if (mns_state == Mounted) mns_state_str = "mounted";
-
-  LOGD("set mount namespace to [%s] fd=[%d]: %s", ns_path, updated_ns, mns_state_str);
-
-  if (setns(updated_ns, CLONE_NEWNS) == -1) {
-    PLOGE("Failed to set mount namespace [%s]", ns_path);
-
-    close(updated_ns);
-
-    return false;
-  }
-
-  close(updated_ns);
-
   return true;
 }
 
-/* Apply a process-local revert; pin the original namespace for rollback. */
+static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
+  int fd = open_mnt_ns(mns_state);
+  if (fd == -1) return false;
+  bool ok = dry_run || switch_mnt_ns_fd(fd, mns_state);
+  close(fd);
+  return ok;
+}
+
+/* Pre-open the daemon fallback before touching mounts, then keep rollback possible. */
 static bool apply_mount_policy(void) {
+  int clean_ns = open_mnt_ns(Clean);
+
   if (!mount_revert_mode_enabled()) {
     LOGD("In-place mount revert disabled; using cached clean namespace");
-    if (!update_mnt_ns(Clean, false)) {
-      LOGE("Failed to switch to cached clean mount namespace");
+    if (clean_ns == -1) return false;
+    bool ok = switch_mnt_ns_fd(clean_ns, Clean);
+    close(clean_ns);
+    if (!ok) LOGE("Failed to switch to cached clean mount namespace");
+    if (ok && !refresh_mount_line())
+      LOGW("Failed to refresh bionic mount-table cache after cleanup");
+    return ok;
+  }
+
+  int original_ns = open("/proc/self/ns/mnt", O_RDONLY | O_CLOEXEC);
+  if (original_ns == -1) {
+    PLOGE("open original mount namespace");
+    if (clean_ns == -1) return false;
+    bool ok = switch_mnt_ns_fd(clean_ns, Clean);
+    close(clean_ns);
+    if (!ok) return false;
+    if (!refresh_mount_line())
+      LOGW("Failed to refresh bionic mount-table cache after cleanup");
+    return true;
+  }
+
+  if (revert_root_mounts_here()) {
+    LOGD("Applied process-local root mount revert");
+    close(original_ns);
+    if (clean_ns != -1) close(clean_ns);
+  } else {
+    LOGW("Process-local mount revert failed; switching to cached clean namespace");
+    bool switched = clean_ns != -1 && switch_mnt_ns_fd(clean_ns, Clean);
+    if (clean_ns != -1) close(clean_ns);
+
+    if (!switched) {
+      LOGE("Cached clean namespace unavailable; restoring original mount namespace");
+      if (setns(original_ns, CLONE_NEWNS) == -1)
+        PLOGE("restore original mount namespace");
+      close(original_ns);
       return false;
     }
-  } else {
-    int original_ns = open("/proc/self/ns/mnt", O_RDONLY | O_CLOEXEC);
-    if (original_ns == -1) {
-      PLOGE("open original mount namespace; using cached clean namespace");
-      if (!update_mnt_ns(Clean, false)) {
-        LOGE("Failed to switch to cached clean mount namespace");
-        return false;
-      }
-    } else {
-      if (revert_root_mounts_here()) {
-        close(original_ns);
-        LOGD("Applied process-local root mount revert");
-      } else {
-        LOGW("Process-local mount revert failed; switching to cached clean namespace");
-        if (!update_mnt_ns(Clean, false)) {
-          LOGE("Failed to switch to cached clean mount namespace; restoring original namespace");
-          if (setns(original_ns, CLONE_NEWNS) == -1)
-            PLOGE("restore original mount namespace");
-          close(original_ns);
-          return false;
-        }
-        close(original_ns);
-      }
-    }
+    close(original_ns);
   }
 
   if (!refresh_mount_line())
