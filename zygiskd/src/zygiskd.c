@@ -440,6 +440,10 @@ void zygiskd_start(char *restrict argv[]) {
         break;
       }
       case ZygoteRestart: {
+        /* A restarted zygote owns a new mount-tree generation. Never reuse
+         * namespace descriptors captured from the previous generation. */
+        reset_mount_namespace_cache();
+
         for (size_t i = 0; i < context.len; i++) {
           if (context.modules[i].companion <= -1) continue;
 
@@ -682,8 +686,20 @@ void zygiskd_start(char *restrict argv[]) {
         ret = write_uint32_t(client_fd, our_pid);
         ASSURE_SIZE_WRITE("UpdateMountNamespace", "our_pid", ret, sizeof(our_pid), break);
 
-        if ((enum MountNamespaceState)mns_state == Clean)
-          save_mns_fd(pid, Mounted, impl);
+        if (mns_state > (uint8_t)Mounted) {
+          LOGE("Invalid mount namespace state: %u", mns_state);
+          ret = write_uint32_t(client_fd, (uint32_t)0);
+          ASSURE_SIZE_WRITE("UpdateMountNamespace", "ns_fd", ret, sizeof(uint32_t), break);
+          break;
+        }
+
+        if ((enum MountNamespaceState)mns_state == Clean &&
+            save_mns_fd(pid, Mounted, impl) == -1) {
+          LOGE("Failed to capture mounted namespace for clean namespace generation");
+          ret = write_uint32_t(client_fd, (uint32_t)0);
+          ASSURE_SIZE_WRITE("UpdateMountNamespace", "ns_fd", ret, sizeof(uint32_t), break);
+          break;
+        }
 
         int ns_fd = save_mns_fd(pid, (enum MountNamespaceState)mns_state, impl);
         if (ns_fd == -1) {
@@ -742,6 +758,7 @@ void zygiskd_start(char *restrict argv[]) {
   }
 
   close(socket_fd);
+  reset_mount_namespace_cache();
   free_modules(&context);
   root_impl_cleanup();
 }
