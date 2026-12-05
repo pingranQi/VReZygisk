@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <sched.h>
 #include <sys/mount.h>
+#include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
