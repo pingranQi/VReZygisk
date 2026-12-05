@@ -525,13 +525,13 @@ static bool umount_root(struct root_impl impl) {
     return false;
   }
 
-  if (plan.has_critical_mount) {
-    LOGW("[%s] refusing clean namespace creation: critical /product or /system/fonts mount", impl_name);
-    rz_mount_plan_destroy(&plan);
-    return false;
-  }
+  const size_t retained_critical = plan.critical_count;
+  if (retained_critical)
+    LOGW("[%s] retaining %zu critical /product or /system/fonts mount(s) in clean namespace",
+         impl_name, retained_critical);
 
   for (size_t i = 0; i < plan.count; ++i) {
+    if (plan.targets[i].critical) continue;
     const char *target = plan.targets[i].path;
     if (umount2(target, MNT_DETACH) == 0 || errno == ENOENT) {
       LOGI("[%s] detached %s (mount id=%llu)", impl_name, target,
@@ -551,10 +551,12 @@ static bool umount_root(struct root_impl impl) {
     return false;
   }
 
-  bool clean = verify.count == 0;
+  bool clean = verify.count == retained_critical;
+  for (size_t i = 0; clean && i < verify.count; ++i)
+    if (!verify.targets[i].critical) clean = false;
   if (!clean)
-    LOGE("[%s] clean namespace still contains %zu root/module mount(s)",
-         impl_name, verify.count);
+    LOGE("[%s] clean namespace still contains unexpected root/module mounts",
+         impl_name);
   rz_mount_plan_destroy(&verify);
   return clean;
 }
