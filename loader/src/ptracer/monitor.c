@@ -843,8 +843,8 @@ void sigchld_listener_callback() {
 
                   LOGI("exec tracer command: %s trace %s", tracer, pid_str);
 
-                  /* INFO: Only restart companions if it's not the first time */
-                  if (strcmp(program, APP_PROCESS_64) == 0 && count_zygote64 > 1) {
+                  /* Reset cached mount namespaces on every Zygote restart after a successful injection. */
+                  if (strcmp(program, APP_PROCESS_64) == 0 && status64.zygote_injected) {
                     execl(tracer, basename(tracer), "trace", pid_str, "--restart", NULL);
                   } else {
                     execl(tracer, basename(tracer), "trace", pid_str, NULL);

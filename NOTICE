@@ -3,3 +3,10 @@ Copyright (C) 2026 The PerformanC Organization
 
 This product is licensed under the GNU Affero General Public License v3.0 or later.
 See LICENSE file for the full license text.
+
+Mount namespace design references (conceptual inspiration; implementation is independently written):
+- NyaZygisk — backend-aware root mount selection.
+- YukiZygisk — isolated namespace construction and helper lifecycle.
+- VexZygisk — detach-only cleanup and critical /product protection.
+- OnyxZygisk — root-source aliases and cached clean namespace model.
+- Zygisk Next — specialization-time namespace switching contract.

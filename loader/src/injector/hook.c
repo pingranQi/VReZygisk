@@ -204,7 +204,7 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
 
   if (dry_run) return true;
 
-  int updated_ns = open(ns_path, O_RDONLY);
+  int updated_ns = open(ns_path, O_RDONLY | O_CLOEXEC);
   if (updated_ns == -1) {
     PLOGE("Failed to open mount namespace [%s]", ns_path);
 
@@ -217,16 +217,41 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
 
   LOGD("set mount namespace to [%s] fd=[%d]: %s", ns_path, updated_ns, mns_state_str);
 
-  if (setns(updated_ns, CLONE_NEWNS) == -1) {
-    PLOGE("Failed to set mount namespace [%s]", ns_path);
-
+  char cwd[PATH_MAX];
+  if (getcwd(cwd, sizeof(cwd)) == NULL) {
+    PLOGE("Failed to capture current working directory before setns");
     close(updated_ns);
-
     return false;
   }
 
-  close(updated_ns);
+  int original_ns = open("/proc/self/ns/mnt", O_RDONLY | O_CLOEXEC);
+  if (original_ns == -1) {
+    PLOGE("Failed to pin original mount namespace before setns");
+    close(updated_ns);
+    return false;
+  }
 
+  if (setns(updated_ns, CLONE_NEWNS) == -1) {
+    PLOGE("Failed to set mount namespace [%s]", ns_path);
+    close(original_ns);
+    close(updated_ns);
+    return false;
+  }
+
+  if (chdir(cwd) == -1) {
+    const int restore_errno = errno;
+    LOGE("Failed to restore working directory after mount namespace switch: %s",
+         strerror(restore_errno));
+    if (setns(original_ns, CLONE_NEWNS) == -1)
+      PLOGE("Failed to roll back original mount namespace after cwd restore failure");
+    close(original_ns);
+    close(updated_ns);
+    errno = restore_errno;
+    return false;
+  }
+
+  close(original_ns);
+  close(updated_ns);
   return true;
 }
 

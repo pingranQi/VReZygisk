@@ -33,7 +33,7 @@ ZYGISKD_CFLAGS = -D_GNU_SOURCE -std=c99 -Wpedantic -Wall -Wextra -Werror \
 			 -DMIN_MAGISK_VERSION=$(MIN_MAGISK_VERSION) \
 			 $(ROOT_IMPL_CFLAGS) '-DZKSU_VERSION="$(ZKSU_VERSION)"'
 
-SRCS = $(ROOT_IMPL_SRCS) src/root_impl/common.c src/companion.c src/main.c src/utils.c src/zygiskd.c
+SRCS = $(ROOT_IMPL_SRCS) src/root_impl/common.c src/companion.c src/main.c src/utils.c src/mountinfo.c src/mount_ns.c src/zygiskd.c
 OBJS = $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SRCS))
 BIN = $(OBJ_DIR)/zygiskd
 INCLUDES = -Isrc -Isrc/root_impl

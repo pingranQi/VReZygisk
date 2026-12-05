@@ -47,3 +47,7 @@ else
     -o "$TMP_DIR/test_resource_lifecycle"
   "$TMP_DIR/test_resource_lifecycle"
 fi
+
+build_and_run test_mountinfo \
+  "$ROOT_DIR/zygiskd/src/mountinfo.c" \
+  "$ROOT_DIR/tests/host/test_mountinfo.c"

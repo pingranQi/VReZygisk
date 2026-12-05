@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <limits.h>
 #include <string.h>
 
 #include <linux/un.h>
@@ -315,6 +316,12 @@ void rezygiskd_zygote_restart() {
 }
 
 bool rezygiskd_update_mns(enum mount_namespace_state nms_state, char *buf, size_t buf_size) {
+  if ((nms_state != Clean && nms_state != Mounted) || buf == NULL ||
+      buf_size == 0U) {
+    LOGE("Invalid mount namespace request arguments");
+    return false;
+  }
+
   int fd = rezygiskd_connect(1);
   if (fd == -1) return false;
 
@@ -328,15 +335,24 @@ bool rezygiskd_update_mns(enum mount_namespace_state nms_state, char *buf, size_
   uint32_t target_fd = 0;
   safe_read(read_uint32_t(fd, &target_fd), "target fd", return false);
 
-  if (target_fd == 0) {
-    LOGE("Failed to get target fd");
+  if (target_pid == 0U || target_pid > (uint32_t)INT_MAX ||
+      target_fd == 0U || target_fd > (uint32_t)INT_MAX) {
+    LOGE("Invalid mount namespace fd response (pid=%u, fd=%u)",
+         target_pid, target_fd);
 
     close(fd);
 
     return false;
   }
 
-  snprintf(buf, buf_size, "/proc/%u/fd/%u", target_pid, target_fd);
+  int path_len = snprintf(buf, buf_size, "/proc/%u/fd/%u", target_pid, target_fd);
+  if (path_len < 0 || (size_t)path_len >= buf_size) {
+    LOGE("Mount namespace fd path exceeds output buffer");
+
+    close(fd);
+
+    return false;
+  }
 
   close(fd);
 

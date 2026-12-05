@@ -80,6 +80,10 @@ Root 管理器的模块描述会显示 64 位 daemon 上报的 Zygisk 模块 ID�
 
 Native 日志采用 Debug / Release 分级：Debug 保留详细 logcat 诊断；Release 编译时移除全部 native 日志级别。运行状态通过模块卡片和 `/data/adb/rezygisk/state.json` 查看。
 
+## 全局挂载与命名空间处理
+
+挂载清理只在 Zygote mount namespace 的私有副本中执行，不会在 init/全局挂载树中直接卸载。实现包含按 Root 后端识别 mountinfo、KernelSU loop 设备识别、按 mount ID 降序处理、递归设为 slave，保留上游 storage/vold 挂载传播并阻止清理向 Zygote 反向传播，以及 `MNT_DETACH`。若 root overlay 与 `/product`、系统 app/framework/native-library/fonts/permissions/resource-overlay、vendor/ODM overlay 或 `/apex` 等框架/provider 关键路径重叠，则保留该挂载，优先避免 WebView、DocumentsUI 和系统文件管理器资源视图损坏。mountinfo 解析、namespace 操作或 detach 任一步失败时，丢弃 helper namespace，不会将目标进程切换到部分清理的 namespace。Zygote 重启时会清理缓存。详见 [挂载命名空间设计](../docs/MOUNT_NAMESPACE.md)。
+
 ## 支持
 
 - Discord：[PerformanC](https://discord.gg/uPveNfTuCJ)

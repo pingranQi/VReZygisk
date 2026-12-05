@@ -82,6 +82,10 @@ The root-manager module description displays the Zygisk module IDs reported by t
 
 Native logging follows a debug/release split: debug builds retain detailed logcat diagnostics; release builds compile all native log levels out. The module card and `/data/adb/rezygisk/state.json` remain the runtime status surfaces.
 
+## Mount namespace handling
+
+Mount cleanup runs only in a private copy of the zygote mount namespace. ReZygisk uses backend-aware mountinfo selection, KernelSU loop-device detection, descending mount-ID order, recursive-slave propagation, and `MNT_DETACH`. Framework/provider/resource-overlay trees (`/product`, system app/framework/native-library/font/permission/resource-overlay roots, vendor/ODM overlays, and `/apex`) are conservatively preserved when a selected root overlay overlaps them, protecting WebView and system file-provider resources. Invalid mountinfo, denied namespace operations, or a failed detach discard the helper namespace; the target process is not switched into a partial cleanup. The cache is invalidated on Zygote restart. See [Mount namespace design](docs/MOUNT_NAMESPACE.md).
+
 ## Support
 
 For any question related to ReZygisk or other PerformanC projects, feel free to join any of the following channels below:
