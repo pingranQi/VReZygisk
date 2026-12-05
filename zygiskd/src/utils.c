@@ -512,7 +512,7 @@ void reset_mount_namespace_cache(void) {
   if (mounted_namespace_fd >= 0) close(mounted_namespace_fd);
   clean_namespace_fd = -1;
   mounted_namespace_fd = -1;
-  LOGD("mount namespace cache invalidated");
+  LOGI("mount namespace cache invalidated");
 }
 
 static bool umount_root(struct root_impl impl) {
@@ -534,7 +534,7 @@ static bool umount_root(struct root_impl impl) {
   for (size_t i = 0; i < plan.count; ++i) {
     const char *target = plan.targets[i].path;
     if (umount2(target, MNT_DETACH) == 0 || errno == ENOENT) {
-      LOGD("[%s] detached %s (mount id=%llu)", impl_name, target,
+      LOGI("[%s] detached %s (mount id=%llu)", impl_name, target,
            (unsigned long long)plan.targets[i].mount_id);
       continue;
     }
