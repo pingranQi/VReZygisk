@@ -607,19 +607,46 @@ bool parse_mountinfo(const char *restrict pid, struct mountinfos *restrict mount
   return true;
 }
 
-static int compare_mountinfo_id_descending(const void *left, const void *right) {
-  const struct mountinfo *a = *(const struct mountinfo *const *)left;
-  const struct mountinfo *b = *(const struct mountinfo *const *)right;
+struct mount_target {
+  unsigned int id;
+  char *path;
+};
+
+struct mount_target_list {
+  struct mount_target *items;
+  size_t length;
+};
+
+static void free_mount_targets(struct mount_target_list *targets) {
+  if (targets == NULL) return;
+  for (size_t i = 0; i < targets->length; ++i)
+    free(targets->items[i].path);
+  free(targets->items);
+  targets->items = NULL;
+  targets->length = 0;
+}
+
+static int compare_mount_target_id_descending(const void *left, const void *right) {
+  const struct mount_target *a = left;
+  const struct mount_target *b = right;
   if (a->id == b->id) return 0;
   return a->id > b->id ? -1 : 1;
 }
 
-bool umount_root(struct root_impl impl) {
-  (void)impl; /* Selection recognizes Magisk, KernelSU and APatch simultaneously. */
+/* Collect and allocate every target in the daemon before fork(). The helper
+ * child then performs only namespace and mount syscalls, avoiding allocator,
+ * stdio and logging locks inherited from a possibly multi-threaded daemon. */
+static bool collect_root_mount_targets(pid_t pid, struct mount_target_list *targets) {
+  if (pid <= 0 || targets == NULL) return false;
+  memset(targets, 0, sizeof(*targets));
+
+  char pid_text[32];
+  int pid_length = snprintf(pid_text, sizeof(pid_text), "%d", pid);
+  if (pid_length < 0 || (size_t)pid_length >= sizeof(pid_text)) return false;
 
   struct mountinfos mounts;
-  if (!parse_mountinfo("self", &mounts)) {
-    LOGE("Failed to parse mountinfo");
+  if (!parse_mountinfo(pid_text, &mounts)) {
+    LOGE("Failed to parse target mountinfo for pid %d", pid);
     return false;
   }
 
@@ -632,17 +659,15 @@ bool umount_root(struct root_impl impl) {
     }
   }
 
-  struct mountinfo **targets = NULL;
-  size_t target_count = 0;
-  if (mounts.length != 0) {
-    targets = calloc(mounts.length, sizeof(*targets));
-    if (targets == NULL) {
-      LOGE("allocate root mount target list: %s", strerror(errno));
-      free_mounts(&mounts);
-      return false;
-    }
+  struct mount_target *selected = calloc(mounts.length, sizeof(*selected));
+  if (selected == NULL) {
+    LOGE("allocate root mount target list: %s", strerror(errno));
+    free_mounts(&mounts);
+    return false;
   }
 
+  size_t selected_count = 0;
+  bool ok = true;
   for (size_t i = 0; i < mounts.length; ++i) {
     struct root_mount_entry candidate = {
       .id = mounts.mounts[i].id,
@@ -651,31 +676,34 @@ bool umount_root(struct root_impl impl) {
       .source = mounts.mounts[i].source,
       .super_options = mounts.mounts[i].super_options
     };
-    if (root_mount_carries_trace(&candidate, ksu_loop_source))
-      targets[target_count++] = &mounts.mounts[i];
-  }
+    if (!root_mount_carries_trace(&candidate, ksu_loop_source)) continue;
 
-  if (target_count > 1)
-    qsort(targets, target_count, sizeof(*targets),
-          compare_mountinfo_id_descending);
-
-  bool complete = true;
-  for (size_t i = 0; i < target_count; ++i) {
-    const struct mountinfo *target = targets[i];
-    if (umount2(target->target, MNT_DETACH) == 0) {
-      LOGI("Detached root mount %s (mount id %u)", target->target, target->id);
-      continue;
+    char *target_path = strdup(mounts.mounts[i].target);
+    if (target_path == NULL) {
+      LOGE("copy root mount target: %s", strerror(errno));
+      ok = false;
+      break;
     }
-    LOGE("Failed to detach root mount %s (mount id %u): %s",
-         target->target, target->id, strerror(errno));
-    complete = false;
+    selected[selected_count++] = (struct mount_target){
+      .id = mounts.mounts[i].id,
+      .path = target_path
+    };
   }
 
-  LOGI("Root mount cleanup: %zu target(s), complete=%d",
-       target_count, complete ? 1 : 0);
-  free(targets);
   free_mounts(&mounts);
-  return complete;
+  if (!ok) {
+    for (size_t i = 0; i < selected_count; ++i) free(selected[i].path);
+    free(selected);
+    return false;
+  }
+
+  if (selected_count > 1)
+    qsort(selected, selected_count, sizeof(*selected),
+          compare_mount_target_id_descending);
+
+  targets->items = selected;
+  targets->length = selected_count;
+  return true;
 }
 
 int save_mns_fd(int pid, enum MountNamespaceState mns_state, struct root_impl impl) {
