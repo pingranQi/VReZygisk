@@ -709,136 +709,139 @@ static bool collect_root_mount_targets(pid_t pid, struct mount_target_list *targ
 int save_mns_fd(int pid, enum MountNamespaceState mns_state, struct root_impl impl) {
   static int clean_namespace_fd = -1;
   static int mounted_namespace_fd = -1;
+  (void)impl;
 
   if (mns_state == Clean && clean_namespace_fd != -1) return clean_namespace_fd;
   if (mns_state == Mounted && mounted_namespace_fd != -1) return mounted_namespace_fd;
 
-  int sockets[2];
-  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == -1) {
-    LOGE("socketpair: %s", strerror(errno));
+  struct mount_target_list targets = { 0 };
+  if (mns_state == Clean && !collect_root_mount_targets((pid_t)pid, &targets))
+    return -1;
 
+  char target_ns_path[PATH_MAX];
+  int path_length = snprintf(target_ns_path, sizeof(target_ns_path),
+                             "/proc/%d/ns/mnt", pid);
+  if (path_length < 0 || (size_t)path_length >= sizeof(target_ns_path)) {
+    LOGE("Target mount namespace path is too long");
+    free_mount_targets(&targets);
     return -1;
   }
 
-  int socket_parent = sockets[0];
-  int socket_child = sockets[1];
+  int sockets[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == -1) {
+    LOGE("socketpair: %s", strerror(errno));
+    free_mount_targets(&targets);
+    return -1;
+  }
 
-  pid_t fork_pid = fork();
+  const int socket_parent = sockets[0];
+  const int socket_child = sockets[1];
+  const pid_t fork_pid = fork();
   if (fork_pid < 0) {
     LOGE("fork: %s", strerror(errno));
-
     close(socket_parent);
     close(socket_child);
-
+    free_mount_targets(&targets);
     return -1;
   }
 
   if (fork_pid == 0) {
     close(socket_parent);
 
-    if (switch_mount_namespace(pid) == false) {
-      LOGE("Failed to switch mount namespace");
-
-      if (write_uint8_t(socket_child, 0) == -1)
-        LOGE("Failed to write to socket_child: %s", strerror(errno));
-
-      goto finalize_mns_fork;
+    /* All parsing and allocation happened before fork(). */
+    const int target_ns_fd = open(target_ns_path, O_RDONLY | O_CLOEXEC);
+    if (target_ns_fd < 0) goto child_failed;
+    if (setns(target_ns_fd, CLONE_NEWNS) == -1) {
+      close(target_ns_fd);
+      goto child_failed;
     }
+    close(target_ns_fd);
 
     if (mns_state == Clean) {
-      if (unshare(CLONE_NEWNS) == -1) {
-        LOGE("unshare mount namespace: %s", strerror(errno));
-        if (write_uint8_t(socket_child, 0) == -1)
-          LOGE("Failed to write to socket_child: %s", strerror(errno));
-        goto finalize_mns_fork;
-      }
+      if (unshare(CLONE_NEWNS) == -1) goto child_failed;
+      if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) == -1)
+        goto child_failed;
 
-      /* Keep cleanup private even on devices with shared propagation mounts. */
-      if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) == -1) {
-        LOGE("make clean namespace private: %s", strerror(errno));
-        if (write_uint8_t(socket_child, 0) == -1)
-          LOGE("Failed to write to socket_child: %s", strerror(errno));
-        goto finalize_mns_fork;
+      bool complete = true;
+      for (size_t i = 0; i < targets.length; ++i) {
+        if (umount2(targets.items[i].path, MNT_DETACH) == -1)
+          complete = false;
       }
-
-      if (!umount_root(impl)) {
-        LOGE("Failed to clean root mounts");
-        if (write_uint8_t(socket_child, 0) == -1)
-          LOGE("Failed to write to socket_child: %s", strerror(errno));
-        goto finalize_mns_fork;
-      }
+      if (!complete) goto child_failed;
     }
 
-    if (write_uint8_t(socket_child, 1) == -1) {
-      LOGE("Failed to write to socket_child: %s", strerror(errno));
-
+    if (write_uint8_t(socket_child, 1) != 1) {
       close(socket_child);
-
       _exit(1);
     }
 
-    uint8_t has_opened = 0;
-    if (read_uint8_t(socket_child, &has_opened) == -1)
-      LOGE("Failed to read from socket_child: %s", strerror(errno));
+    uint8_t parent_opened_namespace = 0;
+    (void)read_uint8_t(socket_child, &parent_opened_namespace);
+    close(socket_child);
+    _exit(0);
 
-    finalize_mns_fork:
+    child_failed:
+      (void)write_uint8_t(socket_child, 0);
       close(socket_child);
-
-      _exit(0);
+      _exit(1);
   }
 
   close(socket_child);
 
-  uint8_t has_succeeded = 0;
-  if (read_uint8_t(socket_parent, &has_succeeded) == -1) {
-    LOGE("Failed to read from socket_parent: %s", strerror(errno));
-
+  uint8_t child_succeeded = 0;
+  if (read_uint8_t(socket_parent, &child_succeeded) != 1 || child_succeeded != 1) {
+    LOGE("Mount namespace helper failed for pid %d", pid);
     close(socket_parent);
-
+    int child_status = 0;
+    while (waitpid(fork_pid, &child_status, 0) == -1 && errno == EINTR) {}
+    free_mount_targets(&targets);
     return -1;
   }
 
-  if (!has_succeeded) {
-    LOGE("Failed to umount root");
-
+  char child_ns_path[PATH_MAX];
+  int child_path_length = snprintf(child_ns_path, sizeof(child_ns_path),
+                                   "/proc/%d/ns/mnt", (int)fork_pid);
+  if (child_path_length < 0 || (size_t)child_path_length >= sizeof(child_ns_path)) {
+    LOGE("Helper mount namespace path is too long");
     close(socket_parent);
-
+    int child_status = 0;
+    while (waitpid(fork_pid, &child_status, 0) == -1 && errno == EINTR) {}
+    free_mount_targets(&targets);
     return -1;
   }
 
-  char ns_path[PATH_MAX];
-  snprintf(ns_path, PATH_MAX, "/proc/%d/ns/mnt", fork_pid);
-
-  int ns_fd = open(ns_path, O_RDONLY);
+  const int ns_fd = open(child_ns_path, O_RDONLY | O_CLOEXEC);
   if (ns_fd == -1) {
-    LOGE("open: %s", strerror(errno));
-
+    LOGE("open %s: %s", child_ns_path, strerror(errno));
     close(socket_parent);
-
+    int child_status = 0;
+    while (waitpid(fork_pid, &child_status, 0) == -1 && errno == EINTR) {}
+    free_mount_targets(&targets);
     return -1;
   }
 
-  uint8_t opened_signal = 1;
-  if (write_uint8_t(socket_parent, opened_signal) == -1) {
-    LOGE("Failed to write to socket_parent: %s", strerror(errno));
-
+  if (write_uint8_t(socket_parent, 1) != 1) {
+    LOGE("Failed to acknowledge helper namespace fd: %s", strerror(errno));
     close(ns_fd);
     close(socket_parent);
-
+    int child_status = 0;
+    while (waitpid(fork_pid, &child_status, 0) == -1 && errno == EINTR) {}
+    free_mount_targets(&targets);
     return -1;
   }
+  close(socket_parent);
 
-  if (close(socket_parent) == -1) {
-    LOGE("Failed to close socket_parent: %s", strerror(errno));
+  int child_status = 0;
+  pid_t waited;
+  do {
+    waited = waitpid(fork_pid, &child_status, 0);
+  } while (waited == -1 && errno == EINTR);
 
+  free_mount_targets(&targets);
+  if (waited != fork_pid || !WIFEXITED(child_status) ||
+      WEXITSTATUS(child_status) != 0) {
+    LOGE("Mount namespace helper did not exit cleanly");
     close(ns_fd);
-
-    return -1;
-  }
-
-  if (waitpid(fork_pid, NULL, 0) == -1) {
-    LOGE("waitpid: %s", strerror(errno));
-
     return -1;
   }
 
