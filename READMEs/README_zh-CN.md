@@ -66,6 +66,16 @@ Release 会剥离 native 符号并在编译时移除 native 日志；Debug 保�
 
 KernelSU 与 APatch/Magisk 分别使用 `build/ksu`、`build/apatch` 独立构建缓存。Release ZIP 使用最高压缩等级、排除文件系统元数据，并执行 ZIP 完整性检查。推送 `v*` 标签会发布两个发行包并更新独立的 `update.json` / `update-apatch.json` 通道。
 
+## 挂载命名空间处理
+
+DenyList 进程默认在自身的 mount namespace 副本中清理，不再直接切换到全局共享的 Zygote 挂载树。处理流程为：fork 后创建独立 mount namespace、将传播属性设为 private、按 mount ID 倒序对 Root/模块挂载执行 `MNT_DETACH`，最后刷新 bionic 缓存的 mount-table 记录。
+
+Injector 与 daemon 回退路径共用同一套挂载选择规则，识别 Magisk（`magisk`/`worker`）、KernelSU（`KSU` 与模块 loop source）和 APatch（`APatch`/`kpatch`），同时检查模块 root、挂载目标及 overlay super options。路径按完整目录边界匹配，不会误选 `/data/adb/modules_extra` 等同名前缀目录。
+
+遇到精确的 Root `/product` 挂载、mountinfo 解析失败或任一 detach 失败时，改用 daemon 缓存的 clean namespace。若回退也失败，则恢复原始 mount namespace，不让进程停留在部分清理状态。clean namespace 构建器使用相同选择规则和 private propagation。
+
+兼容开关：创建 `/data/adb/rezygisk/disable-revert` 或 `/data/adb/modules/rezygisk/disable-revert`，即可跳过进程内 revert，直接使用缓存的 clean namespace。删除标记并重启 Zygote 后恢复默认行为。
+
 ## KernelSU Late load
 
 针对 KernelSU LKM 在系统启动后才注入的场景，安装器会注册 `/data/adb/late-load.d/rezygisk.sh`。该入口复用正常的 monitor 启动脚本，因为此时 `post-fs-data` 阶段可能早已执行完毕。
