@@ -234,7 +234,7 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
 /* Apply cleanup only after the app fork. A private copy keeps detach operations
  * local to this child; the cached clean namespace remains the failure path. */
 static void apply_mount_policy(struct zygisk_context *ctx) {
-  if (ctx->process && strcmp(ctx->process, "webview_zygote") == 0) {
+  if (ctx->process && strncmp(ctx->process, "webview_zygote", sizeof("webview_zygote") - 1) == 0) {
     LOGD("webview_zygote requires a namespace switch shared by its renderers");
     if (!update_mnt_ns(Clean, false))
       LOGE("Failed to switch webview_zygote to the cached clean namespace");
