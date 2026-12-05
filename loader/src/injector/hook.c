@@ -22,6 +22,7 @@
 #include "daemon.h"
 #include "hook.h"
 #include "hiding.h"
+#include "mounts.h"
 #include "misc.h"
 #include "module.h"
 
@@ -227,6 +228,27 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
 
   close(updated_ns);
 
+  return true;
+}
+
+/* Apply the per-process revert first; the daemon namespace is a conservative fallback. */
+static bool apply_mount_policy(void) {
+  if (mount_revert_mode_enabled() && revert_root_mounts_here()) {
+    LOGD("Applied process-local root mount revert");
+  } else {
+    if (!mount_revert_mode_enabled())
+      LOGD("In-place mount revert disabled; using cached clean namespace");
+    else
+      LOGW("Process-local mount revert failed; switching to cached clean namespace");
+
+    if (!update_mnt_ns(Clean, false)) {
+      LOGE("Failed to switch to cached clean mount namespace");
+      return false;
+    }
+  }
+
+  if (!refresh_mount_line())
+    LOGW("Failed to refresh bionic mount-table cache after cleanup");
   return true;
 }
 
@@ -1294,7 +1316,7 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
   if (in_denylist) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
-    update_mnt_ns(Clean, false);
+    (void)apply_mount_policy();
   }
 
   /* INFO: Executed after setns to ensure a module can update the mounts of an
@@ -1311,7 +1333,7 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
               the chance to request it.
   */
   if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
-    update_mnt_ns(Clean, false);
+    (void)apply_mount_policy();
 }
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
