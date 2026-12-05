@@ -176,11 +176,23 @@ bool mount_revert_mode_enabled(void) {
   if (enabled != -1) return enabled == 1;
 
   struct stat st;
-  const bool disabled =
+  const bool requested =
+      stat("/data/adb/rezygisk/enable-revert", &st) == 0 ||
+      stat("/data/adb/modules/rezygisk/enable-revert", &st) == 0;
+  const bool forced_clean = mount_force_clean_namespace();
+  enabled = requested && !forced_clean ? 1 : 0;
+  return enabled == 1;
+}
+
+bool mount_force_clean_namespace(void) {
+  static int forced = -1;
+  if (forced != -1) return forced == 1;
+
+  struct stat st;
+  forced =
       stat("/data/adb/rezygisk/disable-revert", &st) == 0 ||
       stat("/data/adb/modules/rezygisk/disable-revert", &st) == 0;
-  enabled = disabled ? 0 : 1;
-  return enabled == 1;
+  return forced == 1;
 }
 
 bool revert_root_mounts_here(void) {
