@@ -593,7 +593,7 @@ int save_mns_fd(int pid, enum MountNamespaceState mns_state, struct root_impl im
         LOGE("unshare clean mount namespace: %s", strerror(errno));
         success = false;
       }
-      if (success && mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
+      if (success && mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) != 0) {
         LOGE("make clean mount namespace private: %s", strerror(errno));
         success = false;
       }
