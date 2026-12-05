@@ -68,7 +68,7 @@ KernelSU 与 APatch/Magisk 分别使用 `build/ksu`、`build/apatch` 独立构�
 
 ## 挂载命名空间处理
 
-DenyList 进程默认进入 daemon 构建并缓存的 clean mount namespace。daemon 在 fork 前读取目标进程的 `mountinfo`、解码转义路径、选择 Root/模块挂载并按 mount ID 倒序排序。helper 子进程随后只执行命名空间与挂载系统调用：进入目标 namespace、创建 private 副本、使用 `MNT_DETACH` 卸载目标，并返回由 FD 固定的 namespace。**不会修改 Zygote 共享挂载树。**
+DenyList 进程默认进入 daemon 构建并缓存的 clean mount namespace。daemon 在 fork 前读取目标进程的 `mountinfo`、解码转义路径、选择 Root/模块挂载并按 mount ID 倒序排序。helper 子进程随后只执行命名空间与挂载系统调用：进入目标 namespace、创建 private 副本、使用 `MNT_DETACH` 卸载目标，并返回由 FD 固定的 namespace。**不会修改 Zygote 共享挂载树。** daemon 收到 ZygoteRestart 后会关闭旧 namespace FD，并让下一个进程重新构建缓存。
 
 Injector 在模块 pre-specialize 回调前将 DenyList 进程切换到缓存的 clean namespace。若 daemon namespace 无法打开或进入，则尝试进程级 private namespace revert。遇到精确的 Root `/product` 挂载、mountinfo 解析失败或任一 detach 失败时，中止该回退路径。两种方式都失败时恢复原始 namespace，不让进程停留在部分清理状态。成功切换或清理后会刷新 bionic 缓存的 mount-table 记录。
 
