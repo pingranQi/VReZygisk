@@ -182,8 +182,9 @@ bool revert_root_mounts_here(void) {
     return false;
   }
 
-  qsort(targets.items, targets.length, sizeof(*targets.items),
-        compare_mount_id_descending);
+  if (targets.length > 1)
+    qsort(targets.items, targets.length, sizeof(*targets.items),
+          compare_mount_id_descending);
 
   bool complete = true;
   for (size_t i = 0; i < targets.length; ++i) {
