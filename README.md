@@ -68,6 +68,16 @@ Use Android NDK r30 LTS (`30.0.16248370`):
 
 The KernelSU and APatch/Magisk builds use isolated caches under `build/ksu` and `build/apatch`. Release archives use maximum ZIP compression, exclude filesystem metadata, and are checked with `unzip -t`. Pushing a `v*` tag publishes both archives and refreshes the independent `update.json` / `update-apatch.json` channels.
 
+## Mount namespace handling
+
+Denylisted apps are cleaned in their own mount namespace, not by unmounting from the shared Zygote namespace. The default path creates a private namespace for the forked app, detaches root/module mounts with `MNT_DETACH` in descending mount-ID order, and refreshes bionic's cached mount-table entry.
+
+Mount selection is shared by the injector and daemon fallback. It recognizes Magisk (`magisk`/`worker`), KernelSU (`KSU` and the module loop source), and APatch (`APatch`/`kpatch`), including module-root and overlay super-option paths. Path matching is component-aware, so sibling paths such as `/data/adb/modules_extra` are not selected.
+
+An exact root-owned `/product` mount, a parse failure, or any incomplete detach causes a switch to the daemon's cached clean namespace. If that fallback also fails, the injector restores the original mount namespace rather than leaving a partially cleaned process. The clean namespace builder uses the same selector and private propagation.
+
+For compatibility, create `/data/adb/rezygisk/disable-revert` (or `/data/adb/modules/rezygisk/disable-revert`) to bypass the in-place path and use the cached clean namespace directly. Remove the marker and restart Zygote to restore the default behavior.
+
 ## Late load
 
 KernelSU LKM late-load is supported through `/data/adb/late-load.d/rezygisk.sh`. This entry reuses the normal monitor bootstrap because KernelSU may be injected after the `post-fs-data` stage has already passed.
