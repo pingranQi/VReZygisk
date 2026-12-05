@@ -82,10 +82,10 @@ static void test_root_source_selection(void) {
   CHECK(root_mount_carries_trace(&entry, NULL),
         "overlay super options identify module backing");
 
-  entry.super_options = "rw";
+  entry.super_options = "rw,lowerdir=/data/adb/modules_extra/example";
   entry.target = "/data/adb/modules_extra";
   CHECK(!root_mount_carries_trace(&entry, NULL),
-        "unrelated overlay does not match");
+        "module sibling in target and super options must not match");
 }
 
 static void test_loop_source(void) {
