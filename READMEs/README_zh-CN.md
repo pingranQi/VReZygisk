@@ -68,13 +68,17 @@ KernelSU 与 APatch/Magisk 分别使用 `build/ksu`、`build/apatch` 独立构�
 
 ## 挂载命名空间处理
 
-DenyList 进程默认在自身的 mount namespace 副本中清理，不再直接切换到全局共享的 Zygote 挂载树。处理流程为：fork 后创建独立 mount namespace、将传播属性设为 private、按 mount ID 倒序对 Root/模块挂载执行 `MNT_DETACH`，最后刷新 bionic 缓存的 mount-table 记录。
+DenyList 进程默认进入 daemon 构建并缓存的 clean mount namespace。daemon 在 fork 前读取目标进程的 `mountinfo`、解码转义路径、选择 Root/模块挂载并按 mount ID 倒序排序。helper 子进程随后只执行命名空间与挂载系统调用：进入目标 namespace、创建 private 副本、使用 `MNT_DETACH` 卸载目标，并返回由 FD 固定的 namespace。**不会修改 Zygote 共享挂载树。**
 
-Injector 与 daemon 回退路径共用同一套挂载选择规则，识别 Magisk（`magisk`/`worker`）、KernelSU（`KSU` 与模块 loop source）和 APatch（`APatch`/`kpatch`），同时检查模块 root、挂载目标及 overlay super options。路径按完整目录边界匹配，不会误选 `/data/adb/modules_extra` 等同名前缀目录。
+Injector 在模块 pre-specialize 回调前将 DenyList 进程切换到缓存的 clean namespace。若 daemon namespace 无法打开或进入，则尝试进程级 private namespace revert。遇到精确的 Root `/product` 挂载、mountinfo 解析失败或任一 detach 失败时，中止该回退路径。两种方式都失败时恢复原始 namespace，不让进程停留在部分清理状态。成功切换或清理后会刷新 bionic 缓存的 mount-table 记录。
 
-遇到精确的 Root `/product` 挂载、mountinfo 解析失败或任一 detach 失败时，改用 daemon 缓存的 clean namespace。若回退也失败，则恢复原始 mount namespace，不让进程停留在部分清理状态。clean namespace 构建器使用相同选择规则和 private propagation。
+Injector 与 daemon 共用同一套路径边界规则，识别 Magisk（`magisk`/`worker`）、KernelSU（`KSU` 与模块 loop source）和 APatch（`APatch`/`kpatch`），同时检查模块 root 和 overlay super options。`/data/adb/modules_extra` 等同名前缀目录不会被误选。
 
-兼容开关：创建 `/data/adb/rezygisk/disable-revert` 或 `/data/adb/modules/rezygisk/disable-revert`，即可跳过进程内 revert，直接使用缓存的 clean namespace。删除标记并重启 Zygote 后恢复默认行为。
+兼容开关：
+- 创建 `/data/adb/rezygisk/enable-revert`（或 `/data/adb/modules/rezygisk/enable-revert`），优先使用进程级 revert。
+- 创建 `/data/adb/rezygisk/disable-revert`（或 `/data/adb/modules/rezygisk/disable-revert`），强制只使用缓存 clean namespace。
+- 删除两个标记并重启 Zygote，恢复默认的缓存 namespace 策略。
+
 
 ## KernelSU Late load
 
