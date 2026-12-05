@@ -34,9 +34,9 @@ ZYGISKD_CFLAGS = -D_GNU_SOURCE -std=c99 -Wpedantic -Wall -Wextra -Werror \
 			 $(ROOT_IMPL_CFLAGS) '-DZKSU_VERSION="$(ZKSU_VERSION)"'
 
 SRCS = $(ROOT_IMPL_SRCS) src/root_impl/common.c src/companion.c src/main.c src/utils.c src/zygiskd.c
-OBJS = $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SRCS))
+OBJS = $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SRCS)) $(OBJ_DIR)/common/mountinfo.o
 BIN = $(OBJ_DIR)/zygiskd
-INCLUDES = -Isrc -Isrc/root_impl
+INCLUDES = -Isrc -Isrc/root_impl -I../common
 
 .PHONY: all arch clean
 all:
@@ -49,6 +49,10 @@ arch: $(BIN)
 clean:
 	rm -rf $(BUILD_DIR)/obj/$(BUILD_TYPE)/zygiskd
 $(OBJ_DIR)/%.o: src/%.c
+	@mkdir -p $(dir $@)
+	$(CC_ARCH) $(ZYGISKD_CFLAGS) $(TYPE_CFLAGS) $(INCLUDES) -c $< -o $@
+
+$(OBJ_DIR)/common/mountinfo.o: ../common/mountinfo.c
 	@mkdir -p $(dir $@)
 	$(CC_ARCH) $(ZYGISKD_CFLAGS) $(TYPE_CFLAGS) $(INCLUDES) -c $< -o $@
 $(BIN): $(OBJS)
