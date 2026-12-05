@@ -663,7 +663,7 @@ bool umount_root(struct root_impl impl) {
   for (size_t i = 0; i < target_count; ++i) {
     const struct mountinfo *target = targets[i];
     if (umount2(target->target, MNT_DETACH) == 0) {
-      LOGD("Detached root mount %s (mount id %u)", target->target, target->id);
+      LOGI("Detached root mount %s (mount id %u)", target->target, target->id);
       continue;
     }
     LOGE("Failed to detach root mount %s (mount id %u): %s",
