@@ -30,6 +30,9 @@ int main(void) {
   };
   assert(plan.count == sizeof(expected) / sizeof(expected[0]));
   assert(plan.has_critical_mount);
+  assert(plan.critical_count == 2);
+  assert(plan.targets[1].critical);
+  assert(plan.targets[5].critical);
   for (size_t i = 0; i < plan.count; ++i)
     assert(strcmp(plan.targets[i].path, expected[i]) == 0);
   assert(plan.targets[0].mount_id == 80);
