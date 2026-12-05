@@ -41,7 +41,7 @@ The daemon's clean namespace builder applies the same selector and verification.
 
 - No global zygote unmount.
 - No \`MNT_FORCE\`; cleanup uses \`MNT_DETACH\`.
-- No partial clean namespace is published.
+- No partially processed namespace is published; only explicitly classified critical mounts may remain in the cached clean namespace.
 - Parser errors, oversized snapshots, permission failures, propagation setup failures, and post-detach verification failures trigger rollback/fallback.
 - If both in-place cleanup and namespace switching fail, the process remains on the safest namespace that the kernel allowed; the failure is logged rather than escalating to destructive operations.
 
