@@ -114,10 +114,24 @@ static inline bool root_mount_source_is_root(const char *source) {
   return false;
 }
 
+static inline bool root_mount_options_contain_path(const char *options,
+                                                        const char *path) {
+  if (options == NULL || path == NULL) return false;
+  const size_t length = strlen(path);
+  const char *cursor = options;
+  while ((cursor = strstr(cursor, path)) != NULL) {
+    const char next = cursor[length];
+    if (next == '\0' || next == '/' || next == ',' ||
+        next == ':' || next == ' ' || next == ')')
+      return true;
+    ++cursor;
+  }
+  return false;
+}
+
 static inline bool root_mount_options_contain_trace(const char *options) {
-  if (options == NULL) return false;
-  return strstr(options, "/adb/modules") != NULL ||
-         strstr(options, "/data/adb/") != NULL;
+  return root_mount_options_contain_path(options, "/adb/modules") ||
+         root_mount_options_contain_path(options, "/data/adb/modules");
 }
 
 static inline bool root_mount_is_module_loop(const char *target, const char *source) {
