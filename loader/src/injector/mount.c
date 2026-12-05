@@ -28,11 +28,8 @@ bool rezygisk_mount_revert_current_process(bool *fallback_required) {
     return false;
   }
 
-  if (plan.count == 0) {
-    rz_mount_plan_destroy(&plan);
-    LOGD("mount cleanup: no root/module mounts found");
-    return true;
-  }
+  if (plan.count == 0)
+    LOGD("mount cleanup: no root/module mounts found; still isolating app namespace");
 
   if (plan.has_critical_mount) {
     LOGW("mount cleanup: critical /product or /system/fonts mount found; refusing in-place detach");
