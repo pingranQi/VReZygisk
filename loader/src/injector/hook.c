@@ -1316,25 +1316,22 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
              make changes to mounts in DenyListed processes without being reverted.
   */
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
-  if (in_denylist) {
+  bool is_webview_zygote = ctx->process &&
+                           strcmp(ctx->process, "webview_zygote") == 0;
+  bool mount_policy_applied = in_denylist || is_webview_zygote;
+  if (mount_policy_applied) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
     apply_mount_policy(ctx);
   }
 
-  /* INFO: Executed after setns to ensure a module can update the mounts of an
-              application without worrying about it being overwritten by setns.
-  */
+  /* INFO: Run module pre-specialize callbacks after the mount policy. Modules
+   * may still add their own mounts in the resulting process namespace. */
   rz_run_modules_pre(ctx);
 
-  /* INFO: The modules may request that although the process is NOT in
-              the DenyList, it has its mount namespace switched to the clean
-              one.
-
-              So to ensure this behavior happens, we must also check after the
-              modules are loaded and executed, so that the modules can have
-              the chance to request it.
-  */
-  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
+  /* Modules may request FORCE_DENYLIST_UNMOUNT for a process that was not
+   * initially denylisted. Apply that request after callbacks, matching the
+   * established Zygisk option timing. */
+  if (!mount_policy_applied && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
     apply_mount_policy(ctx);
 }
 
