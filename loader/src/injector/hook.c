@@ -22,6 +22,7 @@
 #include "daemon.h"
 #include "hook.h"
 #include "hiding.h"
+#include "mount.h"
 #include "misc.h"
 #include "module.h"
 
@@ -228,6 +229,29 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
   close(updated_ns);
 
   return true;
+}
+
+/* Apply cleanup only after the app fork. A private copy keeps detach operations
+ * local to this child; the cached clean namespace remains the failure path. */
+static void apply_mount_policy(struct zygisk_context *ctx) {
+  if (ctx->process && strcmp(ctx->process, "webview_zygote") == 0) {
+    LOGD("webview_zygote requires a namespace switch shared by its renderers");
+    if (!update_mnt_ns(Clean, false))
+      LOGE("Failed to switch webview_zygote to the cached clean namespace");
+    return;
+  }
+
+  bool fallback_required = false;
+  if (rezygisk_mount_revert_current_process(&fallback_required)) return;
+
+  if (!fallback_required) {
+    LOGW("Mount cleanup was skipped without modifying the current namespace");
+    return;
+  }
+
+  LOGW("In-place mount cleanup was unsafe or incomplete; switching to cached clean namespace");
+  if (!update_mnt_ns(Clean, false))
+    LOGE("Failed to switch process to the cached clean namespace");
 }
 
 /* INFO: Hook function declarations */
@@ -1294,7 +1318,7 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
   if (in_denylist) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
-    update_mnt_ns(Clean, false);
+    apply_mount_policy(ctx);
   }
 
   /* INFO: Executed after setns to ensure a module can update the mounts of an
@@ -1311,7 +1335,7 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
               the chance to request it.
   */
   if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
-    update_mnt_ns(Clean, false);
+    apply_mount_policy(ctx);
 }
 
 static void rz_app_specialize_post(struct zygisk_context *ctx) {
