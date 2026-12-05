@@ -440,6 +440,9 @@ void zygiskd_start(char *restrict argv[]) {
         break;
       }
       case ZygoteRestart: {
+        first_process = true;
+        reset_mount_namespaces();
+
         for (size_t i = 0; i < context.len; i++) {
           if (context.modules[i].companion <= -1) continue;
 
