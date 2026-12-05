@@ -36,8 +36,8 @@ ZYGISKD_DONE = $(OBJ_DIR)/zygiskd/.done
 TREAT_WHEEL_DONE = $(OBJ_DIR)/treat-wheel/.done
 TREAT_WHEEL_INPUTS = treat-wheel/Makefile $(shell find treat-wheel/src -type f | sort)
 MODULE_DONE = $(BUILD_DIR)/module-$(BUILD_TYPE).done
-LOADER_INPUTS = common.mk loader/Makefile $(shell find loader/src -type f | sort)
-ZYGISKD_INPUTS = common.mk zygiskd/Makefile $(shell find zygiskd/src -type f | sort) $(shell find loader/src/include -type f 2>/dev/null | sort)
+LOADER_INPUTS = common.mk loader/Makefile common/mountinfo.c common/mountinfo.h $(shell find loader/src -type f | sort)
+ZYGISKD_INPUTS = common.mk zygiskd/Makefile common/mountinfo.c common/mountinfo.h $(shell find zygiskd/src -type f | sort) $(shell find loader/src/include -type f 2>/dev/null | sort)
 MODULE_INPUTS = scripts/sign.py $(shell find module/src -type f | sort) $(wildcard module/private_key module/public_key)
 
 .PHONY: all all-flavors kernelsu apatch magisk debug release build clean installKsu installMagisk installAPatch install-flavor installKsuAndReboot installMagiskAndReboot installAPatchAndReboot analyzer
