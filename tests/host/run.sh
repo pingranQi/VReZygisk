@@ -47,3 +47,12 @@ else
     -o "$TMP_DIR/test_resource_lifecycle"
   "$TMP_DIR/test_resource_lifecycle"
 fi
+
+if "$CC_BIN" $CFLAGS -fsanitize=address,undefined \
+  "$ROOT_DIR/tests/host/test_mounts.c" \
+  -o "$TMP_DIR/test_mounts" 2>/dev/null; then
+  ASAN_OPTIONS=detect_leaks=1 "$TMP_DIR/test_mounts"
+else
+  echo "ASan/UBSan unavailable for mount tests; using strict build" >&2
+  build_and_run test_mounts "$ROOT_DIR/tests/host/test_mounts.c"
+fi
