@@ -25,24 +25,31 @@
 
 bool switch_mount_namespace(pid_t pid) {
   char path[PATH_MAX];
-  snprintf(path, sizeof(path), "/proc/%d/ns/mnt", pid);
+  int path_length = snprintf(path, sizeof(path), "/proc/%d/ns/mnt", pid);
+  if (path_length < 0 || (size_t)path_length >= sizeof(path)) {
+    LOGE("Mount namespace path is too long");
+    return false;
+  }
+
+  char cwd[PATH_MAX];
+  bool have_cwd = getcwd(cwd, sizeof(cwd)) != NULL;
 
   int nsfd = open(path, O_RDONLY | O_CLOEXEC);
   if (nsfd == -1) {
-    LOGE("Failed to open nsfd: %s", strerror(errno));
-
+    LOGE("open %s: %s", path, strerror(errno));
     return false;
   }
 
   if (setns(nsfd, CLONE_NEWNS) == -1) {
-    LOGE("Failed to setns: %s", strerror(errno));
-
+    LOGE("setns %s: %s", path, strerror(errno));
     close(nsfd);
-
     return false;
   }
-
   close(nsfd);
+
+  /* setns may leave the helper in a different cwd after mount topology changes. */
+  if (have_cwd && chdir(cwd) == -1)
+    LOGE("restore helper cwd to %s: %s", cwd, strerror(errno));
 
   return true;
 }
@@ -648,8 +655,9 @@ bool umount_root(struct root_impl impl) {
       targets[target_count++] = &mounts.mounts[i];
   }
 
-  qsort(targets, target_count, sizeof(*targets),
-        compare_mountinfo_id_descending);
+  if (target_count > 1)
+    qsort(targets, target_count, sizeof(*targets),
+          compare_mountinfo_id_descending);
 
   bool complete = true;
   for (size_t i = 0; i < target_count; ++i) {
@@ -710,14 +718,25 @@ int save_mns_fd(int pid, enum MountNamespaceState mns_state, struct root_impl im
     }
 
     if (mns_state == Clean) {
-      unshare(CLONE_NEWNS);
-
-      if (!umount_root(impl)) {
-        LOGE("Failed to umount root");
-
+      if (unshare(CLONE_NEWNS) == -1) {
+        LOGE("unshare mount namespace: %s", strerror(errno));
         if (write_uint8_t(socket_child, 0) == -1)
           LOGE("Failed to write to socket_child: %s", strerror(errno));
+        goto finalize_mns_fork;
+      }
 
+      /* Keep cleanup private even on devices with shared propagation mounts. */
+      if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) == -1) {
+        LOGE("make clean namespace private: %s", strerror(errno));
+        if (write_uint8_t(socket_child, 0) == -1)
+          LOGE("Failed to write to socket_child: %s", strerror(errno));
+        goto finalize_mns_fork;
+      }
+
+      if (!umount_root(impl)) {
+        LOGE("Failed to clean root mounts");
+        if (write_uint8_t(socket_child, 0) == -1)
+          LOGE("Failed to write to socket_child: %s", strerror(errno));
         goto finalize_mns_fork;
       }
     }
