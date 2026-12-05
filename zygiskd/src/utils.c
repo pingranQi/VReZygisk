@@ -706,6 +706,22 @@ static bool collect_root_mount_targets(pid_t pid, struct mount_target_list *targ
   return true;
 }
 
+static bool mount_helper_write_byte(int fd, uint8_t value) {
+  ssize_t written;
+  do {
+    written = write(fd, &value, sizeof(value));
+  } while (written < 0 && errno == EINTR);
+  return written == (ssize_t)sizeof(value);
+}
+
+static bool mount_helper_read_byte(int fd, uint8_t *value) {
+  ssize_t received;
+  do {
+    received = read(fd, value, sizeof(*value));
+  } while (received < 0 && errno == EINTR);
+  return received == (ssize_t)sizeof(*value);
+}
+
 int save_mns_fd(int pid, enum MountNamespaceState mns_state, struct root_impl impl) {
   static int clean_namespace_fd = -1;
   static int mounted_namespace_fd = -1;
@@ -770,18 +786,18 @@ int save_mns_fd(int pid, enum MountNamespaceState mns_state, struct root_impl im
       if (!complete) goto child_failed;
     }
 
-    if (write_uint8_t(socket_child, 1) != 1) {
+    if (!mount_helper_write_byte(socket_child, 1)) {
       close(socket_child);
       _exit(1);
     }
 
     uint8_t parent_opened_namespace = 0;
-    (void)read_uint8_t(socket_child, &parent_opened_namespace);
+    (void)mount_helper_read_byte(socket_child, &parent_opened_namespace);
     close(socket_child);
     _exit(0);
 
     child_failed:
-      (void)write_uint8_t(socket_child, 0);
+      (void)mount_helper_write_byte(socket_child, 0);
       close(socket_child);
       _exit(1);
   }
