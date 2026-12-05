@@ -93,8 +93,24 @@ static bool parse_line(struct rz_span line, struct rz_parsed_line *out) {
       !target.size || !mount_options.size) return false;
 
   uint64_t mount_id = 0;
-  if (!parse_u64(id, &mount_id)) return false;
-  if (!memchr(device.data, ':', device.size)) return false;
+  uint64_t parent_id = 0;
+  if (!parse_u64(id, &mount_id) || mount_id == 0 ||
+      !parse_u64(parent, &parent_id)) return false;
+  (void)parent_id;
+
+  const char *colon = memchr(device.data, ':', device.size);
+  if (!colon) return false;
+  struct rz_span major = { device.data, (size_t)(colon - device.data) };
+  struct rz_span minor = {
+    colon + 1,
+    device.size - (size_t)(colon + 1 - device.data)
+  };
+  uint64_t major_id = 0;
+  uint64_t minor_id = 0;
+  if (!parse_u64(major, &major_id) || !parse_u64(minor, &minor_id))
+    return false;
+  (void)major_id;
+  (void)minor_id;
 
   bool separator = false;
   while (rest.size) {
