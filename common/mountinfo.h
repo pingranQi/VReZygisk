@@ -9,12 +9,14 @@
 struct rz_mount_target {
   uint64_t mount_id;
   char *path;
+  bool critical;
 };
 
 struct rz_mount_plan {
   struct rz_mount_target *targets;
   size_t count;
   bool has_critical_mount;
+  size_t critical_count;
 };
 
 /* Parses a complete /proc/<pid>/mountinfo snapshot. Malformed/truncated input
