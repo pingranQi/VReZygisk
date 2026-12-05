@@ -80,7 +80,8 @@ static inline void root_mount_unescape(char *path) {
   char *read = path;
   char *write = path;
   while (*read != '\0') {
-    if (read[0] == '\\' &&
+    if (read[0] == '\\' && read[1] != '\0' && read[2] != '\0' &&
+        read[3] != '\0' &&
         read[1] >= '0' && read[1] <= '7' &&
         read[2] >= '0' && read[2] <= '7' &&
         read[3] >= '0' && read[3] <= '7') {
