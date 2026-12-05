@@ -75,9 +75,10 @@ static bool read_root_mount_targets(struct mount_targets *targets,
   size_t capacity = 0;
   bool ok = true;
   bool has_parsed_entry = false;
-  struct mount_targets selected = { 0 };
   char *ksu_loop_source = NULL;
+  struct mount_targets selected = { 0 };
 
+  /* First pass: discover the module loop source independent of mount order. */
   for (;;) {
     errno = 0;
     ssize_t length = getline(&line, &capacity, file);
@@ -88,7 +89,6 @@ static bool read_root_mount_targets(struct mount_targets *targets,
       }
       break;
     }
-    if (length == 0) continue;
 
     struct root_mount_entry entry;
     if (!root_mount_parse_line(line, &entry)) {
@@ -97,7 +97,6 @@ static bool read_root_mount_targets(struct mount_targets *targets,
       break;
     }
     has_parsed_entry = true;
-    root_mount_unescape(entry.root);
     root_mount_unescape(entry.target);
 
     if (ksu_loop_source == NULL &&
@@ -109,16 +108,46 @@ static bool read_root_mount_targets(struct mount_targets *targets,
         break;
       }
     }
+  }
 
-    if (root_mount_carries_trace(&entry, ksu_loop_source) ||
-        (ksu_loop_source != NULL && entry.source != NULL &&
-         strcmp(entry.source, ksu_loop_source) == 0)) {
-      if (strcmp(entry.target, "/product") == 0) *has_product_mount = true;
-      if (!mount_targets_push(&selected, entry.id, entry.target)) {
-        PLOGE("append mount target");
+  if (!has_parsed_entry) {
+    LOGE("mountinfo contained no valid records");
+    ok = false;
+  }
+
+  /* Second pass: select traces after the optional KSU source is known. */
+  if (ok && fseek(file, 0, SEEK_SET) != 0) {
+    PLOGE("rewind /proc/self/mountinfo");
+    ok = false;
+  }
+
+  while (ok) {
+    errno = 0;
+    ssize_t length = getline(&line, &capacity, file);
+    if (length < 0) {
+      if (ferror(file)) {
+        PLOGE("read /proc/self/mountinfo during selection");
         ok = false;
-        break;
       }
+      break;
+    }
+
+    struct root_mount_entry entry;
+    if (!root_mount_parse_line(line, &entry)) {
+      LOGE("Malformed mountinfo record during selection");
+      ok = false;
+      break;
+    }
+    root_mount_unescape(entry.root);
+    root_mount_unescape(entry.target);
+
+    if (!root_mount_carries_trace(&entry, ksu_loop_source)) continue;
+
+    if (strcmp(entry.target, "/product") == 0) *has_product_mount = true;
+    if (!mount_targets_push(&selected, entry.id, entry.target)) {
+      PLOGE("append mount target");
+      ok = false;
+      break;
     }
   }
 
@@ -126,10 +155,6 @@ static bool read_root_mount_targets(struct mount_targets *targets,
   free(line);
   fclose(file);
 
-  if (!has_parsed_entry) {
-    LOGE("mountinfo contained no valid records");
-    ok = false;
-  }
   if (!ok) {
     mount_targets_free(&selected);
     return false;
