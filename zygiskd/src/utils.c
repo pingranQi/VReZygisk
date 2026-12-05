@@ -21,6 +21,7 @@
 #include "root_impl/kernelsu.h"
 
 #include "utils.h"
+#include "mountinfo.h"
 
 bool switch_mount_namespace(pid_t pid) {
   char path[PATH_MAX];
@@ -485,381 +486,174 @@ void stringify_root_impl_name(struct root_impl impl, char *restrict output) {
   }
 }
 
-struct mountinfo {
-  unsigned int id;
-  unsigned int parent;
-  dev_t device;
-  char *root;
-  char *target;
-  char *vfs_option;
-  struct {
-      unsigned int shared;
-      unsigned int master;
-      unsigned int propagate_from;
-  } optional;
-  char *type;
-  char *source;
-  char *fs_option;
-};
+static int clean_namespace_fd = -1;
+static int mounted_namespace_fd = -1;
 
-struct mountinfos {
-  struct mountinfo *mounts;
-  size_t length;
-};
+static bool wait_for_namespace_child(pid_t pid) {
+  int status = 0;
+  pid_t result;
+  do {
+    result = waitpid(pid, &status, 0);
+  } while (result == -1 && errno == EINTR);
 
-char *strndup(const char *restrict str, size_t length) {
-  char *restrict copy = malloc(length + 1);
-  if (copy == NULL) return NULL;
-
-  memcpy(copy, str, length);
-  copy[length] = '\0';
-
-  return copy;
-}
-
-void free_mounts(struct mountinfos *restrict mounts) {
-  for (size_t i = 0; i < mounts->length; i++) {
-    free(mounts->mounts[i].root);
-    free(mounts->mounts[i].target);
-    free(mounts->mounts[i].vfs_option);
-    free(mounts->mounts[i].type);
-    free(mounts->mounts[i].source);
-    free(mounts->mounts[i].fs_option);
-  }
-
-  free(mounts->mounts);
-}
-
-bool parse_mountinfo(const char *restrict pid, struct mountinfos *restrict mounts) {
-  char path[PATH_MAX];
-  snprintf(path, PATH_MAX, "/proc/%s/mountinfo", pid);
-
-  FILE *mountinfo = fopen(path, "r");
-  if (mountinfo == NULL) {
-    LOGE("fopen: %s", strerror(errno));
-
+  if (result != pid) {
+    LOGE("waitpid mount namespace helper: %s", strerror(errno));
     return false;
   }
-
-  char line[PATH_MAX];
-  size_t i = 0;
-
-  mounts->mounts = NULL;
-  mounts->length = 0;
-
-  while (fgets(line, sizeof(line), mountinfo) != NULL) {
-    int root_start = 0, root_end = 0;
-    int target_start = 0, target_end = 0;
-    int vfs_option_start = 0, vfs_option_end = 0;
-    int type_start = 0, type_end = 0;
-    int source_start = 0, source_end = 0;
-    int fs_option_start = 0, fs_option_end = 0;
-    int optional_start = 0, optional_end = 0;
-    unsigned int id, parent, maj, min;
-    sscanf(line,
-      "%u "           /* INFO: id */
-      "%u "           /* INFO: parent id */
-      "%u:%u "        /* INFO: maj:min */
-      "%n%*s%n "      /* INFO: mountroot */
-      "%n%*s%n "      /* INFO:target */
-      "%n%*s%n"       /* INFO: vfs options (fs-independent) */
-      "%n%*[^-]%n - " /* INFO: optional fields */
-      "%n%*s%n "      /* INFO: FS type */
-      "%n%*s%n "      /* INFO: source */
-      "%n%*s%n",      /* INFO: fs options (fs specific) */
-      &id, &parent, &maj, &min, &root_start, &root_end, &target_start,
-      &target_end, &vfs_option_start, &vfs_option_end,
-      &optional_start, &optional_end, &type_start, &type_end,
-      &source_start, &source_end, &fs_option_start, &fs_option_end);
-
-    struct mountinfo *tmp_mounts = (struct mountinfo *)realloc(mounts->mounts, (i + 1) * sizeof(struct mountinfo));
-    if (!tmp_mounts) {
-      LOGE("Failed to allocate memory for mounts->mounts");
-
-      goto cleanup_mount_allocs;
-    }
-    mounts->mounts = tmp_mounts;
-
-    unsigned int shared = 0;
-    unsigned int master = 0;
-    unsigned int propagate_from = 0;
-    if (strstr(line + optional_start, "shared:")) {
-      shared = (unsigned int)atoi(strstr(line + optional_start, "shared:") + 7);
-    }
-
-    if (strstr(line + optional_start, "master:")) {
-      master = (unsigned int)atoi(strstr(line + optional_start, "master:") + 7);
-    }
-
-    if (strstr(line + optional_start, "propagate_from:")) {
-      propagate_from = (unsigned int)atoi(strstr(line + optional_start, "propagate_from:") + 15);
-    }
-
-    mounts->mounts[i].id = id;
-    mounts->mounts[i].parent = parent;
-    mounts->mounts[i].device = (dev_t)(makedev(maj, min));
-    mounts->mounts[i].root = strndup(line + root_start, (size_t)(root_end - root_start));
-    if (mounts->mounts[i].root == NULL) {
-      LOGE("Failed to allocate memory for root");
-
-      goto cleanup_mount_allocs;
-    }
-    mounts->mounts[i].target = strndup(line + target_start, (size_t)(target_end - target_start));
-    if (mounts->mounts[i].target == NULL) {
-      LOGE("Failed to allocate memory for target");
-
-      goto cleanup_root;
-    }
-    mounts->mounts[i].vfs_option = strndup(line + vfs_option_start, (size_t)(vfs_option_end - vfs_option_start));
-    if (mounts->mounts[i].vfs_option == NULL) {
-      LOGE("Failed to allocate memory for vfs_option");
-
-      goto cleanup_target;
-    }
-    mounts->mounts[i].optional.shared = shared;
-    mounts->mounts[i].optional.master = master;
-    mounts->mounts[i].optional.propagate_from = propagate_from;
-    mounts->mounts[i].type = strndup(line + type_start, (size_t)(type_end - type_start));
-    if (mounts->mounts[i].type == NULL) {
-      LOGE("Failed to allocate memory for type");
-
-      goto cleanup_vfs_option;
-    }
-    mounts->mounts[i].source = strndup(line + source_start, (size_t)(source_end - source_start));
-    if (mounts->mounts[i].source == NULL) {
-      LOGE("Failed to allocate memory for source");
-
-      goto cleanup_type;
-    }
-    mounts->mounts[i].fs_option = strndup(line + fs_option_start, (size_t)(fs_option_end - fs_option_start));
-    if (mounts->mounts[i].fs_option == NULL) {
-      LOGE("Failed to allocate memory for fs_option");
-
-      goto cleanup_source;
-    }
-
-    i++;
-
-    continue;
-
-    cleanup_source:
-      free(mounts->mounts[i].source);
-    cleanup_type:
-      free(mounts->mounts[i].type);
-    cleanup_vfs_option:
-      free(mounts->mounts[i].vfs_option);
-    cleanup_target:
-      free(mounts->mounts[i].target);
-    cleanup_root:
-      free(mounts->mounts[i].root);
-    cleanup_mount_allocs:
-      fclose(mountinfo);
-
-      mounts->length = i;
-      free_mounts(mounts);
-
-      return false;
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    LOGE("mount namespace helper exited abnormally (status=%d)", status);
+    return false;
   }
-
-  fclose(mountinfo);
-
-  mounts->length = i;
-
   return true;
 }
 
-bool umount_root(struct root_impl impl) {
-  /* INFO: We are already in the target pid mount namespace, so actually,
-             when we use self here, we meant its pid.
-  */
-  struct mountinfos mounts;
-  if (!parse_mountinfo("self", &mounts)) {
-    LOGE("Failed to parse mountinfo");
+void reset_mount_namespace_cache(void) {
+  if (clean_namespace_fd >= 0) close(clean_namespace_fd);
+  if (mounted_namespace_fd >= 0) close(mounted_namespace_fd);
+  clean_namespace_fd = -1;
+  mounted_namespace_fd = -1;
+  LOGD("mount namespace cache invalidated");
+}
 
+static bool umount_root(struct root_impl impl) {
+  char impl_name[LONGEST_ROOT_IMPL_NAME];
+  stringify_root_impl_name(impl, impl_name);
+
+  struct rz_mount_plan plan;
+  if (!rz_mount_plan_read("/proc/self/mountinfo", &plan)) {
+    LOGE("[%s] failed to read a complete mountinfo snapshot", impl_name);
     return false;
   }
 
-  const char *source_name = "magisk";
-  if (impl.impl == KernelSU) source_name = "KSU";
-  else if (impl.impl == APatch) source_name = "APatch";
-
-  LOGI("[%s] Unmounting root", source_name);
-
-  char **targets_to_unmount = NULL;
-  size_t num_targets = 0;
-
-  for (size_t i = 0; i < mounts.length; i++) {
-    struct mountinfo mount = mounts.mounts[i];
-
-    bool should_unmount = false;
-    if (strcmp(mount.source, source_name) == 0 || (impl.impl == Magisk && strcmp(mount.source, "worker") == 0)) should_unmount = true;
-    if (strncmp(mount.target, "/data/adb/modules", strlen("/data/adb/modules")) == 0) should_unmount = true;
-    if (strncmp(mount.root, "/adb/modules/", strlen("/adb/modules/")) == 0) should_unmount = true;
-
-    if (!should_unmount) continue;
-
-    char **tmp_targets = realloc(targets_to_unmount, (num_targets + 1) * sizeof(char*));
-    if (tmp_targets == NULL) {
-      LOGE("[%s] Failed to allocate memory for targets_to_unmount", source_name);
-
-      free(targets_to_unmount);
-
-      free_mounts(&mounts);
-
-      return false;
-    }
-    targets_to_unmount = tmp_targets;
-
-    num_targets++;
-
-    targets_to_unmount[num_targets - 1] = mount.target;
+  if (plan.has_critical_mount) {
+    LOGW("[%s] refusing clean namespace creation: critical /product or /system/fonts mount", impl_name);
+    rz_mount_plan_destroy(&plan);
+    return false;
   }
 
-  for (size_t i = num_targets; i > 0; i--) {
-    const char *target = targets_to_unmount[i - 1];
-    if (umount2(target, MNT_DETACH) == -1) {
-      LOGE("[%s] Failed to unmount %s: %s", source_name, target, strerror(errno));
-
+  for (size_t i = 0; i < plan.count; ++i) {
+    const char *target = plan.targets[i].path;
+    if (umount2(target, MNT_DETACH) == 0 || errno == ENOENT) {
+      LOGD("[%s] detached %s (mount id=%llu)", impl_name, target,
+           (unsigned long long)plan.targets[i].mount_id);
       continue;
     }
 
-    LOGI("[%s] Unmounted %s", source_name, target);
+    LOGE("[%s] failed to detach %s: %s", impl_name, target, strerror(errno));
+    rz_mount_plan_destroy(&plan);
+    return false;
+  }
+  rz_mount_plan_destroy(&plan);
+
+  struct rz_mount_plan verify;
+  if (!rz_mount_plan_read("/proc/self/mountinfo", &verify)) {
+    LOGE("[%s] post-detach mountinfo verification failed", impl_name);
+    return false;
   }
 
-  free(targets_to_unmount);
-
-  free_mounts(&mounts);
-
-  return true;
+  bool clean = verify.count == 0;
+  if (!clean)
+    LOGE("[%s] clean namespace still contains %zu root/module mount(s)",
+         impl_name, verify.count);
+  rz_mount_plan_destroy(&verify);
+  return clean;
 }
 
 int save_mns_fd(int pid, enum MountNamespaceState mns_state, struct root_impl impl) {
-  static int clean_namespace_fd = -1;
-  static int mounted_namespace_fd = -1;
+  if (pid <= 0 || (mns_state != Clean && mns_state != Mounted)) {
+    errno = EINVAL;
+    return -1;
+  }
 
-  if (mns_state == Clean && clean_namespace_fd != -1) return clean_namespace_fd;
-  if (mns_state == Mounted && mounted_namespace_fd != -1) return mounted_namespace_fd;
+  int *cached_fd = mns_state == Clean ? &clean_namespace_fd : &mounted_namespace_fd;
+  if (*cached_fd >= 0) return *cached_fd;
 
   int sockets[2];
-  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == -1) {
-    LOGE("socketpair: %s", strerror(errno));
-
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == -1) {
+    LOGE("socketpair mount namespace helper: %s", strerror(errno));
     return -1;
   }
 
-  int socket_parent = sockets[0];
-  int socket_child = sockets[1];
-
-  pid_t fork_pid = fork();
-  if (fork_pid < 0) {
-    LOGE("fork: %s", strerror(errno));
-
-    close(socket_parent);
-    close(socket_child);
-
+  pid_t child = fork();
+  if (child < 0) {
+    LOGE("fork mount namespace helper: %s", strerror(errno));
+    close(sockets[0]);
+    close(sockets[1]);
     return -1;
   }
 
-  if (fork_pid == 0) {
-    close(socket_parent);
+  if (child == 0) {
+    close(sockets[0]);
+    bool success = switch_mount_namespace(pid);
 
-    if (switch_mount_namespace(pid) == false) {
-      LOGE("Failed to switch mount namespace");
-
-      if (write_uint8_t(socket_child, 0) == -1)
-        LOGE("Failed to write to socket_child: %s", strerror(errno));
-
-      goto finalize_mns_fork;
-    }
-
-    if (mns_state == Clean) {
-      unshare(CLONE_NEWNS);
-
-      if (!umount_root(impl)) {
-        LOGE("Failed to umount root");
-
-        if (write_uint8_t(socket_child, 0) == -1)
-          LOGE("Failed to write to socket_child: %s", strerror(errno));
-
-        goto finalize_mns_fork;
+    if (success && mns_state == Clean) {
+      if (unshare(CLONE_NEWNS) != 0) {
+        LOGE("unshare clean mount namespace: %s", strerror(errno));
+        success = false;
       }
+      if (success && mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
+        LOGE("make clean mount namespace private: %s", strerror(errno));
+        success = false;
+      }
+      if (success && !umount_root(impl)) success = false;
     }
 
-    if (write_uint8_t(socket_child, 1) == -1) {
-      LOGE("Failed to write to socket_child: %s", strerror(errno));
-
-      close(socket_child);
-
-      _exit(1);
+    uint8_t ready = success ? 1 : 0;
+    if (write_uint8_t(sockets[1], ready) != (ssize_t)sizeof(ready)) {
+      close(sockets[1]);
+      _exit(2);
     }
 
-    uint8_t has_opened = 0;
-    if (read_uint8_t(socket_child, &has_opened) == -1)
-      LOGE("Failed to read from socket_child: %s", strerror(errno));
-
-    finalize_mns_fork:
-      close(socket_child);
-
-      _exit(0);
+    uint8_t parent_opened = 0;
+    ssize_t ack = read_uint8_t(sockets[1], &parent_opened);
+    close(sockets[1]);
+    _exit(success && ack == (ssize_t)sizeof(parent_opened) && parent_opened == 1 ? 0 : 1);
   }
 
-  close(socket_child);
+  close(sockets[1]);
 
-  uint8_t has_succeeded = 0;
-  if (read_uint8_t(socket_parent, &has_succeeded) == -1) {
-    LOGE("Failed to read from socket_parent: %s", strerror(errno));
-
-    close(socket_parent);
-
+  uint8_t ready = 0;
+  ssize_t received = read_uint8_t(sockets[0], &ready);
+  if (received != (ssize_t)sizeof(ready) || ready != 1) {
+    LOGE("mount namespace helper failed to prepare %s namespace",
+         mns_state == Clean ? "clean" : "mounted");
+    close(sockets[0]);
+    (void)wait_for_namespace_child(child);
     return -1;
   }
 
-  if (!has_succeeded) {
-    LOGE("Failed to umount root");
-
-    close(socket_parent);
-
+  char ns_path[64];
+  int path_len = snprintf(ns_path, sizeof(ns_path), "/proc/%d/ns/mnt", child);
+  if (path_len <= 0 || (size_t)path_len >= sizeof(ns_path)) {
+    close(sockets[0]);
+    (void)wait_for_namespace_child(child);
+    errno = ENAMETOOLONG;
     return -1;
   }
 
-  char ns_path[PATH_MAX];
-  snprintf(ns_path, PATH_MAX, "/proc/%d/ns/mnt", fork_pid);
-
-  int ns_fd = open(ns_path, O_RDONLY);
-  if (ns_fd == -1) {
-    LOGE("open: %s", strerror(errno));
-
-    close(socket_parent);
-
+  int ns_fd = open(ns_path, O_RDONLY | O_CLOEXEC);
+  if (ns_fd < 0) {
+    LOGE("open %s: %s", ns_path, strerror(errno));
+    close(sockets[0]);
+    (void)wait_for_namespace_child(child);
     return -1;
   }
 
-  uint8_t opened_signal = 1;
-  if (write_uint8_t(socket_parent, opened_signal) == -1) {
-    LOGE("Failed to write to socket_parent: %s", strerror(errno));
-
+  uint8_t opened = 1;
+  if (write_uint8_t(sockets[0], opened) != (ssize_t)sizeof(opened)) {
+    LOGE("acknowledge mount namespace helper: %s", strerror(errno));
     close(ns_fd);
-    close(socket_parent);
-
+    close(sockets[0]);
+    (void)wait_for_namespace_child(child);
     return -1;
   }
+  close(sockets[0]);
 
-  if (close(socket_parent) == -1) {
-    LOGE("Failed to close socket_parent: %s", strerror(errno));
-
+  if (!wait_for_namespace_child(child)) {
     close(ns_fd);
-
     return -1;
   }
 
-  if (waitpid(fork_pid, NULL, 0) == -1) {
-    LOGE("waitpid: %s", strerror(errno));
-
-    return -1;
-  }
-
-  if (mns_state == Clean) clean_namespace_fd = ns_fd;
-  else if (mns_state == Mounted) mounted_namespace_fd = ns_fd;
-
+  *cached_fd = ns_fd;
   return ns_fd;
 }
