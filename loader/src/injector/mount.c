@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "logging.h"
@@ -46,8 +47,29 @@ bool rezygisk_mount_revert_current_process(bool *fallback_required) {
     return false;
   }
 
+  struct stat original_stat;
+  if (fstat(original_ns, &original_stat) != 0) {
+    PLOGE("mount cleanup: stat original mount namespace");
+    close(original_ns);
+    rz_mount_plan_destroy(&plan);
+    if (fallback_required) *fallback_required = true;
+    return false;
+  }
+
   if (unshare(CLONE_NEWNS) != 0) {
     PLOGE("mount cleanup: unshare mount namespace");
+    close(original_ns);
+    rz_mount_plan_destroy(&plan);
+    if (fallback_required) *fallback_required = true;
+    return false;
+  }
+
+  struct stat isolated_stat;
+  if (stat("/proc/self/ns/mnt", &isolated_stat) != 0 ||
+      (isolated_stat.st_dev == original_stat.st_dev &&
+       isolated_stat.st_ino == original_stat.st_ino)) {
+    PLOGE("mount cleanup: verify new mount namespace");
+    (void)restore_namespace(original_ns);
     close(original_ns);
     rz_mount_plan_destroy(&plan);
     if (fallback_required) *fallback_required = true;
